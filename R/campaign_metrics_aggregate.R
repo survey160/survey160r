@@ -270,7 +270,8 @@ campaign_metrics_summary <- function(x, by = "campaign_id", rates = TRUE,
 #'
 #' As in \code{\link{campaign_metrics_summary}}, each \code{(campaign_id, date)}
 #' is counted at one grain: its day-total cells (\code{hour_local = NA}) when
-#' present, else its hour cells. Cells with no timed follow-up (\code{n = 0},
+#' present, else its hour cells; with \code{by} including \code{hour_local},
+#' always the hour cells. Cells with no timed follow-up (\code{n = 0},
 #' the funnel-only rows) and cells with a missing \code{pct_le} add nothing.
 #'
 #' Segments are numbered within each campaign: \code{segment_index} 1 is the
@@ -340,8 +341,13 @@ campaign_metrics_latency <- function(x, by = "campaign_id", segment_index = NULL
     }
     if (!is.null(v)) d <- d[d[[arg]] %in% v, , drop = FALSE]
   }
-  d <- .campaign_metrics_one_grain(d, c("campaign_id", "date", "segment_index", "threshold_min"))
-  if (!"mean_delta_min" %in% names(d)) d$mean_delta_min <- NA_real_
+  d <- if ("hour_local" %in% by) {
+    # grouped by hour: the hour cells, never the day totals (hour_local = NA)
+    d[!is.na(d$hour_local), , drop = FALSE]
+  } else {
+    .campaign_metrics_one_grain(d, c("campaign_id", "date", "segment_index", "threshold_min"))
+  }
+  if (!"mean_delta_min" %in% names(d)) d$mean_delta_min <- rep(NA_real_, nrow(d))
   d <- d[!is.na(d$n) & d$n > 0 & !is.na(d$pct_le), , drop = FALSE]
   labelled <- "campaign_id" %in% by && "segment" %in% names(d)
   keys <- c(by, "segment_index", "threshold_min")

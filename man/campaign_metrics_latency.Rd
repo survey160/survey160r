@@ -49,7 +49,8 @@ percentiles.
 \details{
 As in \code{\link{campaign_metrics_summary}}, each \code{(campaign_id, date)}
 is counted at one grain: its day-total cells (\code{hour_local = NA}) when
-present, else its hour cells. Cells with no timed follow-up (\code{n = 0},
+present, else its hour cells; with \code{by} including \code{hour_local},
+always the hour cells. Cells with no timed follow-up (\code{n = 0},
 the funnel-only rows) and cells with a missing \code{pct_le} add nothing.
 
 Segments are numbered within each campaign: \code{segment_index} 1 is the

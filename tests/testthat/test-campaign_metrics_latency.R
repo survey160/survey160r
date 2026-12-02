@@ -72,3 +72,21 @@ test_that("rejects missing columns and bad filters", {
   expect_error(campaign_metrics_latency(latency_cells(), by = "carrier"),
                "not in `x`: carrier", class = "s160_error")
 })
+
+test_that("by hour_local uses the hour cells, not the day totals", {
+  out <- campaign_metrics_latency(latency_cells(), by = c("campaign_id", "hour_local"),
+                                  segment_index = 1L)
+  expect_false(anyNA(out$hour_local))
+  c1 <- out[out$campaign_id == 1L, ]
+  expect_identical(c1$hour_local, c(9L, 10L))
+  expect_identical(c1$n, c(10L, 30L))
+  expect_equal(c1$pct_le, c(50, 90))
+})
+
+test_that("a filter that keeps no cell gives an empty result, with or without mean delays", {
+  d <- latency_cells()
+  d$mean_delta_min <- NULL
+  out <- campaign_metrics_latency(d, threshold_min = 5)
+  expect_identical(nrow(out), 0L)
+  expect_true("mean_delta_min" %in% names(out))
+})
