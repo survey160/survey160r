@@ -5,8 +5,9 @@
 * On a dataset whose `campaign_id` is text, `labels` with a numeric (double)
   `campaign_id` of 100,000 or more matched no campaign, so those campaigns
   fell in the missing-label group. The ids are now written in full
-  (`"100000"`, not `"1e+05"`) before the join. Integer, text and factor ids,
-  and datasets with a numeric `campaign_id`, were not affected.
+  (`"100000"`, not `"1e+05"`) before the join, and a dataset that stores the
+  id as `"1e+05"` still matches. Integer, text and factor ids, and datasets
+  with a numeric `campaign_id`, were not affected.
 
 ## New: `disposition_recontact()` (0.90.0)
 

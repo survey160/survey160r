@@ -39,12 +39,15 @@
 }
 
 # Campaign ids as the text a dataset stores. as.character() writes a whole
-# double of 100,000 or more as "1e+05"; those are written in full.
+# double of 100,000 or more as "1e+05"; those are written in full. A double
+# kept as is with I() counts; other classed doubles (dates, 64-bit integers)
+# keep their own text.
 .disposition_id_text <- function(id) {
   out <- as.character(id)
+  if (inherits(id, "AsIs")) class(id) <- setdiff(class(id), "AsIs")
   if (!is.double(id) || is.object(id)) return(out)
-  whole <- is.finite(id) & id == trunc(id) & abs(id) < 2^53
-  out[whole] <- sprintf("%.0f", id[whole])
+  whole <- is.finite(id) & id == trunc(id)
+  out[whole] <- sprintf("%.0f", id[whole] + 0)   # + 0: a negative zero reads "0"
   out
 }
 
@@ -92,6 +95,13 @@
   }
   out <- labels[cols]
   out[["s160_id"]] <- key
+  # A text dataset written from such numbers may store the id as R spells it
+  # ("1e+05"): that spelling joins the same label.
+  spelled <- if (numeric_id) key else as.character(id)
+  other <- spelled != key & !spelled %in% key
+  if (any(other)) {
+    out <- rbind(out, replace(out[other, , drop = FALSE], "s160_id", list(spelled[other])))
+  }
   list(data = out, cols = cols, numeric_id = numeric_id)
 }
 
