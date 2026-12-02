@@ -13,6 +13,7 @@
       disposition_funnel(x, by = "carrier", grain = c("day", "all"), rates = TRUE, percent = FALSE)
       disposition_input_columns(available = NULL, population = NULL)
       disposition_paths(dataset, pattern = NULL, phones = NULL, sample_frac = NULL, date_from = NULL, date_to = NULL, terminal = c("raw", "engaged"), undeliverable_codes = .DISPOSITION_UNDELIVERABLE_CODES, max_gap_days = NULL, campaign_ids = NULL)
+      disposition_periods(dataset, by = "campaign_id", labels = NULL, period = c("group", "week", "month"), opt_outs = NULL, opt_out_window = c(0, 14), phones = NULL, sample_frac = NULL, campaign_ids = NULL, date_from = NULL, date_to = NULL, terminal = c("raw", "engaged"), undeliverable_codes = .DISPOSITION_UNDELIVERABLE_CODES)
       disposition_pull(env = .ENV_CHOICES, dest = NULL, bucket = NULL, refresh = FALSE, progress = interactive())
       disposition_recontact(dataset, by = "campaign_id", within = NULL, labels = NULL, grain = c("group", "phone"), phones = NULL, sample_frac = NULL, campaign_ids = NULL, date_from = NULL, date_to = NULL)
       disposition_records(dataset, phones = NULL, campaign_ids = NULL, date_from = NULL, date_to = NULL, page = NULL, page_size = NULL)

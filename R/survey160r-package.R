@@ -81,6 +81,8 @@
 #'     patterns (no reply, then engaged, then completed).
 #'   \item \code{\link{disposition_recontact}} -- per group of campaigns (a
 #'     project, a client), the numbers another group had contacted before.
+#'   \item \code{\link{disposition_periods}} -- one row per number and period
+#'     sent (a group of campaigns), with the period's outcome.
 #'   \item \code{\link{completion_model_fit}} / \code{\link{completion_estimate}} /
 #'     \code{\link{completion_sample_size}} / \code{\link{completion_score}}
 #'     -- fit the opt-in and completion rate models from the dataset, then
@@ -181,7 +183,8 @@
 #'
 #' Persisting results, walking the whole campaign fleet, and scheduling live
 #' in consumer projects; this package returns in-memory data frames, except
-#' \code{\link{disposition_steps}}, \code{\link{disposition_paths}} and
-#' \code{\link{disposition_recontact}}, which return lazy \pkg{dbplyr} tables
-#' that DuckDB computes on \code{collect()}.
+#' \code{\link{disposition_steps}}, \code{\link{disposition_paths}},
+#' \code{\link{disposition_recontact}} and \code{\link{disposition_periods}},
+#' which return lazy \pkg{dbplyr} tables that DuckDB computes on
+#' \code{collect()}.
 "_PACKAGE"
