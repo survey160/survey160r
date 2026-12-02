@@ -52,7 +52,8 @@ reference:
   desc: >
     Screen a phone sample against the disposition dataset -- which numbers have
     been contacted / completed / refused before -- roll it up to funnel rates,
-    follow each number's campaigns in order, and build the dataset from a raw
+    follow each number's campaigns in order, count the numbers a project
+    had contacted before, and build the dataset from a raw
     campaign CSV.
   contents:
   - disposition_pull
@@ -62,6 +63,7 @@ reference:
   - disposition_funnel
   - disposition_steps
   - disposition_paths
+  - disposition_recontact
   - disposition_run
   - disposition_input_columns
 - title: Completion estimates
