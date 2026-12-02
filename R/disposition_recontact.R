@@ -42,7 +42,9 @@
 # column and one or more label columns the dataset does not store. Returns the
 # frame ready to register: the id as `s160_id`, typed to compare with the
 # dataset's id (a number when that is numeric, text otherwise).
-.disposition_check_labels <- function(labels, source, fn) {
+# `reserved`: a function of names returning TRUE for each one the result generates.
+.disposition_check_labels <- function(labels, source, fn,
+                                      reserved = .disposition_recontact_reserved) {
   if (is.null(labels)) return(NULL)
   if (!is.data.frame(labels) || !"campaign_id" %in% names(labels) || ncol(labels) < 2L) {
     stop_s160(sprintf(paste0(
@@ -64,7 +66,7 @@
   lower <- tolower(cols)
   # `completion_known` is a column of the shared base query (.disposition_base_sql)
   clash <- cols[lower %in% tolower(c(source$cols, "completion_known")) |
-                  startsWith(lower, "s160_") | .disposition_recontact_reserved(cols)]
+                  startsWith(lower, "s160_") | reserved(cols)]
   if (length(clash) > 0L) {
     stop_s160(sprintf(paste0(
       "`labels` column(s) named like a stored or generated column: %s. Rename them ",
@@ -88,7 +90,9 @@
 # Every `by` / `within` name must be a stored or `labels` column, and none may
 # be `phone` or shadow a generated column. Returns the distinct names, `by`
 # first: the order of the dictionary's value columns.
-.disposition_check_group_cols <- function(by, within, source, labels, fn) {
+# `reserved`: a function of names returning TRUE for each one the result generates.
+.disposition_check_group_cols <- function(by, within, source, labels, fn,
+                                         reserved = .disposition_recontact_reserved) {
   keys <- unique(c(by, within))
   unknown <- setdiff(keys, c(source$cols, labels$cols))
   if (length(unknown) > 0L) {
@@ -97,7 +101,7 @@
       "dataset has %d: %s)."), paste(unknown, collapse = ", "), length(source$cols),
       .preview_values(source$cols)), fn = fn)
   }
-  bad <- keys[.disposition_recontact_reserved(keys)]
+  bad <- keys[reserved(keys)]
   if (length(bad) > 0L) {
     stop_s160(sprintf(paste0(
       "`by` / `within` cannot use %s: the result has a column of that name (and a ",
@@ -293,7 +297,9 @@
 #'   \code{before_same_<column>} per \code{within} column.
 #' @seealso \code{\link{disposition_steps}} (every campaign of a number, in
 #'   order), \code{\link{disposition_funnel}} (funnel counts by the same
-#'   dimensions), \code{\link{disposition_screen}} (flag a sample's numbers)
+#'   dimensions), \code{\link{disposition_screen}} (flag a sample's numbers),
+#'   \code{\link{disposition_periods}} (one row per number and period, with
+#'   its outcome and history)
 #' @examples
 #' \dontrun{
 #' library(dplyr)

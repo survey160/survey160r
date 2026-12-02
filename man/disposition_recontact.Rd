@@ -154,5 +154,7 @@ disposition_recontact(dataset, by = "project", within = "series",
 \seealso{
 \code{\link{disposition_steps}} (every campaign of a number, in
   order), \code{\link{disposition_funnel}} (funnel counts by the same
-  dimensions), \code{\link{disposition_screen}} (flag a sample's numbers)
+  dimensions), \code{\link{disposition_screen}} (flag a sample's numbers),
+  \code{\link{disposition_periods}} (one row per number and period, with
+  its outcome and history)
 }
