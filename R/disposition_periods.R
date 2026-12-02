@@ -491,9 +491,9 @@ disposition_periods <- function(dataset, by = "campaign_id", labels = NULL,
                                         reserved = .disposition_periods_reserved)
     by <- .disposition_check_group_cols(by, NULL, source, labels, fn,
                                         reserved = .disposition_periods_reserved)
-    dict <- .disposition_periods_dict(con, .disposition_recontact_labeled(con, labels, base_all, by),
+    dict <- .disposition_periods_dict(con, .disposition_labeled_sql(con, labels, base_all, by),
                                       by)
-    rows <- .disposition_periods_rows(con, .disposition_recontact_labeled(con, labels, base, by),
+    rows <- .disposition_periods_rows(con, .disposition_labeled_sql(con, labels, base, by),
                                       dict, by, flags)
   } else {
     rows <- .disposition_periods_calendar(con, base, base_all, period, flags)

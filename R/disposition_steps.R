@@ -183,7 +183,7 @@
 # lag / lead of each neighbor column over the shared window (no extra sort).
 .disposition_neighbor_windows <- function(con, neighbor_columns) {
   if (length(neighbor_columns) == 0L) return(NULL)
-  q <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+  q <- function(x) .disposition_quote(con, x)
   c(rbind(sprintf("lag(%s) OVER w AS %s", q(neighbor_columns), q(paste0("prev_", neighbor_columns))),
           sprintf("lead(%s) OVER w AS %s", q(neighbor_columns), q(paste0("next_", neighbor_columns)))))
 }
@@ -193,7 +193,7 @@
 # letter -- so it shares the one window sort (a separate (phone, label)
 # partition, the classic gaps-and-islands form, cost ~4x more on prod).
 .disposition_step_select <- function(con, cols, groups, pattern_re, neighbor_columns = NULL) {
-  q <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+  q <- function(x) .disposition_quote(con, x)
   stored <- setdiff(cols, c("phone", "campaign_id", "disposition_date"))
   c("phone", "campaign_id", "disposition_date", "step", "n_campaigns",
     paste(.disposition_label_name_sql("s160_code"), "AS label"),

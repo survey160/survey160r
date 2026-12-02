@@ -3,9 +3,11 @@
 # projection registered as a view, its columns and types), the SQL fragments
 # for a normalised phone, a text column, the per-row label letter and the base
 # row set (phone scope, sample fraction, pre-filter), the sequence window and
-# the scope filters. Used by disposition_steps(), disposition_paths(), the DuckDB
-# path of disposition_funnel() and the completion model
-# (R/completion_model.R). Behaviour and measurements are documented on the
+# the scope filters, and the campaign groups (`labels`, `by`) of
+# disposition_recontact() and disposition_periods(). Used by every DuckDB
+# reader: disposition_steps(), disposition_paths(), disposition_recontact(),
+# disposition_periods(), the DuckDB path of disposition_funnel() and the
+# completion model (R/completion_model.R). Behaviour and measurements are documented on the
 # readers (R/disposition_steps.R header).
 # The session-wide DuckDB connection behind every lazy table (see
 # .disposition_lazy_con). `n` numbers the registered lookup tables.
@@ -220,6 +222,12 @@
   sprintf("CAST(TRY_CAST(%s AS HUGEINT) AS VARCHAR)", col)
 }
 
+# Quoted identifiers; none for none (dbQuoteIdentifier() rejects an empty vector).
+.disposition_quote <- function(con, x) {
+  if (length(x) == 0L) return(character(0))
+  as.character(DBI::dbQuoteIdentifier(con, x))
+}
+
 # Columns the sequence readers generate; a stored column of the same name would
 # be ambiguous (so is any `s160_*` name, the internal prefix).
 .DISPOSITION_SEQUENCE_GENERATED <- c(
@@ -254,7 +262,7 @@
 # reached -- opted_in or engaged -- for analyses where the producer's unsplit
 # terminal is noise.
 .disposition_label_sql <- function(con, source, terminal, undeliverable_codes) {
-  q <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+  q <- function(x) .disposition_quote(con, x)
   cols <- source$cols
   has <- function(x) x %in% cols
   when <- function(cond, code) sprintf("WHEN %s THEN '%s'", cond, code)
@@ -316,7 +324,7 @@
 # adds the campaign / date scope (.disposition_scope_filters()), which removes
 # campaigns from the history itself.
 .disposition_base_sql <- function(con, source, phones, sample_frac, label_sql, pre = NULL) {
-  q <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+  q <- function(x) .disposition_quote(con, x)
   others <- setdiff(source$cols, c("phone", "disposition_date"))
   phone <- .disposition_text_sql(q("phone"), source$types[["phone"]])
   select <- c(paste(.disposition_phone_sql(phone), "AS phone"),
@@ -429,4 +437,113 @@
     if (!is.null(d)) sprintf("disposition_date %s DATE '%s'", op, format(d))
   }
   c(where, date_bound(from, ">="), date_bound(to, "<="))
+}
+
+# The campaign groups of disposition_recontact() and disposition_periods(): a
+# `labels` frame joined by campaign id, and the `by` / `within` names checked.
+
+# Campaign ids as the text a dataset stores. as.character() writes a whole
+# double of 100,000 or more as "1e+05"; those are written in full. A double
+# kept as is with I() counts; other classed doubles (dates, 64-bit integers)
+# keep their own text.
+.disposition_id_text <- function(id) {
+  out <- as.character(id)
+  if (inherits(id, "AsIs")) class(id) <- setdiff(class(id), "AsIs")
+  if (!is.double(id) || is.object(id)) return(out)
+  whole <- is.finite(id) & id == trunc(id)
+  out[whole] <- sprintf("%.0f", id[whole] + 0)   # + 0: a negative zero reads "0"
+  out
+}
+
+# `labels`: NULL, or a data frame with one row per campaign -- a `campaign_id`
+# column and one or more label columns the dataset does not store. Returns the
+# frame ready to register: the id as `s160_id`, typed to compare with the
+# dataset's id (a number when that is numeric, text otherwise).
+# `reserved`: a function of names returning TRUE for each one the result generates.
+.disposition_check_labels <- function(labels, source, fn,
+                                      reserved) {
+  if (is.null(labels)) return(NULL)
+  if (!is.data.frame(labels) || !"campaign_id" %in% names(labels) || ncol(labels) < 2L) {
+    stop_s160(sprintf(paste0(
+      "`labels` must be a data frame with a `campaign_id` column and at least one ",
+      "label column%s."),
+      if (is.data.frame(labels)) paste0(" (", .columns_hint(labels, "labels"), ")") else .not_got(labels)),
+      fn = fn)
+  }
+  labels <- as.data.frame(labels, stringsAsFactors = FALSE)
+  # DuckDB identifiers are case-insensitive: `project` and `Project` are one
+  # name. Checked on every name, before setdiff() drops an exact repeat.
+  all_lower <- tolower(names(labels))
+  if (anyDuplicated(all_lower) > 0L) {
+    stop_s160(sprintf("`labels` column names must be distinct, whatever the case: %s.",
+                      paste(names(labels)[all_lower %in% all_lower[duplicated(all_lower)]],
+                            collapse = ", ")), fn = fn)
+  }
+  cols <- setdiff(names(labels), "campaign_id")
+  lower <- tolower(cols)
+  # `completion_known` is a column of the shared base query (.disposition_base_sql)
+  clash <- cols[lower %in% tolower(c(source$cols, "completion_known")) |
+                  startsWith(lower, "s160_") | reserved(cols)]
+  if (length(clash) > 0L) {
+    stop_s160(sprintf(paste0(
+      "`labels` column(s) named like a stored or generated column: %s. Rename them ",
+      "(e.g. `client` rather than `tracker_client`)."), paste(clash, collapse = ", ")), fn = fn)
+  }
+  id <- labels[["campaign_id"]]
+  numeric_id <- .disposition_numeric_type(source$types[["campaign_id"]])
+  key <- if (numeric_id) suppressWarnings(as.numeric(as.character(id))) else .disposition_id_text(id)
+  if (anyNA(key) || anyDuplicated(key) > 0L) {
+    stop_s160(sprintf(paste0(
+      "`labels$campaign_id` must hold one row per campaign, with no missing%s id: ",
+      "%d missing or not matching the dataset's id type, %d duplicated."),
+      if (numeric_id) " or non-numeric" else "", sum(is.na(key)),
+      sum(duplicated(key[!is.na(key)]))), fn = fn)
+  }
+  out <- labels[cols]
+  out[["s160_id"]] <- key
+  # A text dataset written from such numbers may store the id as R spells it
+  # ("1e+05"): that spelling joins the same label when it reads back as the
+  # same number ("1e+16" for 1e16 + 2 does not).
+  spelled <- if (numeric_id) key else as.character(id)
+  other <- spelled != key &
+    suppressWarnings(as.numeric(spelled) == as.numeric(key)) %in% TRUE
+  if (any(other)) {
+    out <- rbind(out, replace(out[other, , drop = FALSE], "s160_id", list(spelled[other])))
+  }
+  list(data = out, cols = cols, numeric_id = numeric_id)
+}
+
+# Every `by` / `within` name must be a stored or `labels` column, and none may
+# be `phone` or shadow a generated column. Returns the distinct names, `by`
+# first: the order of the dictionary's value columns.
+# `reserved`: a function of names returning TRUE for each one the result generates.
+.disposition_check_group_cols <- function(by, within, source, labels, fn,
+                                         reserved) {
+  keys <- unique(c(by, within))
+  unknown <- setdiff(keys, c(source$cols, labels$cols))
+  if (length(unknown) > 0L) {
+    stop_s160(sprintf(paste0(
+      "`by` / `within` name column(s) neither the dataset nor `labels` has: %s (the ",
+      "dataset has %d: %s)."), paste(unknown, collapse = ", "), length(source$cols),
+      .preview_values(source$cols)), fn = fn)
+  }
+  bad <- keys[reserved(keys)]
+  if (length(bad) > 0L) {
+    stop_s160(sprintf(paste0(
+      "`by` / `within` cannot use %s: the result has a column of that name (and a ",
+      "group is a set of campaigns, so `phone` cannot define one)."),
+      paste(bad, collapse = ", ")), fn = fn)
+  }
+  keys
+}
+
+# The scoped base rows with the `labels` columns that `by` / `within` name
+# joined by campaign id.
+.disposition_labeled_sql <- function(con, labels, base, keys) {
+  used <- intersect(labels$cols, keys)
+  if (length(used) == 0L) return(base)
+  name <- .disposition_lazy_register(con, "labels", labels$data[c(used, "s160_id")])
+  cast <- if (labels$numeric_id) "DOUBLE" else "VARCHAR"
+  sprintf("SELECT * FROM (%s) LEFT JOIN %s ON CAST(campaign_id AS %s) = s160_id",
+          base, name, cast)
 }

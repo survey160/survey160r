@@ -135,7 +135,7 @@
           !all(flag_types %in% numeric)) {
       return(NULL)
     }
-    q <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+    q <- function(x) .disposition_quote(con, x)
     flag_sum <- function(f) {
       if (f %in% present) sprintf("SUM(%s)", q(f)) else "0"
     }

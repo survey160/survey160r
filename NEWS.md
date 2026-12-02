@@ -1,5 +1,12 @@
 # survey160r (development version)
 
+## Internal: one home for the DuckDB readers' shared helpers (0.91.2)
+
+* The `labels` / `by` checks and the `labels` join shared by
+  `disposition_recontact()` and `disposition_periods()` moved to
+  `R/disposition_lazy.R` with the rest of the DuckDB plumbing, and every
+  DuckDB reader quotes identifiers through one helper. No change in behaviour.
+
 ## Fix: `labels` with numeric ids of 100,000 and above (0.91.1)
 
 * In `disposition_recontact()` and `disposition_periods()`, on a dataset whose
