@@ -139,7 +139,8 @@ live_metrics_pull <- function(date_from = NULL, date_to = NULL,
   bar <- NULL
   if (progress) {
     bar <- utils::txtProgressBar(min = 0, max = length(days), style = 3)
-    on.exit(close(bar), add = TRUE)
+    # closed before the summary on success; on a failed download, at exit
+    on.exit(if (!is.null(bar)) close(bar), add = TRUE)
   }
   for (i in seq_along(days)) {
     if (progress) utils::setTxtProgressBar(bar, i - 1L)
@@ -160,7 +161,11 @@ live_metrics_pull <- function(date_from = NULL, date_to = NULL,
     paths[[day]] <- got
     fetched <- fetched + as.integer(again)
   }
-  if (progress) utils::setTxtProgressBar(bar, length(days))
+  if (progress) {
+    utils::setTxtProgressBar(bar, length(days))
+    close(bar)
+    bar <- NULL
+  }
   message(sprintf("Pulled %d live-metrics day(s): %d downloaded, %d cached%s.",
                   length(paths), fetched, length(paths) - fetched,
                   if (length(missing)) {

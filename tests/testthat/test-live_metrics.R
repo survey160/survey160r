@@ -235,10 +235,19 @@ test_that("progress = TRUE shows a bar over the days and returns the same paths"
   dir <- withr::local_tempdir()
   cap <- new_capture()
   stub_live_pull(cap)
-  out <- capture.output(
-    expect_message(p <- live_metrics_pull("2026-11-01", "2026-11-03", dest = dir, progress = TRUE),
-                   "3 live-metrics day"))
-  expect_match(paste(out, collapse = ""), "100%")
+  # both streams into one file, as on a console
+  log <- withr::local_tempfile()
+  con <- file(log, open = "wt")
+  sink(con)
+  sink(con, type = "message")
+  p <- live_metrics_pull("2026-11-01", "2026-11-03", dest = dir, progress = TRUE)
+  sink(type = "message")
+  sink()
+  close(con)
+  raw <- readChar(log, file.size(log))
+  # the bar ends its line before the summary, and only once
+  expect_match(raw, "100%\nPulled 3 live-metrics day")
+  expect_false(grepl("\n\n", raw))
   expect_equal(names(p), c("2026-11-01", "2026-11-02", "2026-11-03"))
 })
 
