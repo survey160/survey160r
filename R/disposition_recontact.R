@@ -38,6 +38,19 @@
   as.character(DBI::dbQuoteIdentifier(con, x))
 }
 
+# Campaign ids as the text a dataset stores. as.character() writes a whole
+# double of 100,000 or more as "1e+05"; those are written in full. A double
+# kept as is with I() counts; other classed doubles (dates, 64-bit integers)
+# keep their own text.
+.disposition_id_text <- function(id) {
+  out <- as.character(id)
+  if (inherits(id, "AsIs")) class(id) <- setdiff(class(id), "AsIs")
+  if (!is.double(id) || is.object(id)) return(out)
+  whole <- is.finite(id) & id == trunc(id)
+  out[whole] <- sprintf("%.0f", id[whole] + 0)   # + 0: a negative zero reads "0"
+  out
+}
+
 # `labels`: NULL, or a data frame with one row per campaign -- a `campaign_id`
 # column and one or more label columns the dataset does not store. Returns the
 # frame ready to register: the id as `s160_id`, typed to compare with the
@@ -74,7 +87,7 @@
   }
   id <- labels[["campaign_id"]]
   numeric_id <- .disposition_numeric_type(source$types[["campaign_id"]])
-  key <- if (numeric_id) suppressWarnings(as.numeric(as.character(id))) else as.character(id)
+  key <- if (numeric_id) suppressWarnings(as.numeric(as.character(id))) else .disposition_id_text(id)
   if (anyNA(key) || anyDuplicated(key) > 0L) {
     stop_s160(sprintf(paste0(
       "`labels$campaign_id` must hold one row per campaign, with no missing%s id: ",
@@ -84,6 +97,15 @@
   }
   out <- labels[cols]
   out[["s160_id"]] <- key
+  # A text dataset written from such numbers may store the id as R spells it
+  # ("1e+05"): that spelling joins the same label when it reads back as the
+  # same number ("1e+16" for 1e16 + 2 does not).
+  spelled <- if (numeric_id) key else as.character(id)
+  other <- spelled != key &
+    suppressWarnings(as.numeric(spelled) == as.numeric(key)) %in% TRUE
+  if (any(other)) {
+    out <- rbind(out, replace(out[other, , drop = FALSE], "s160_id", list(spelled[other])))
+  }
   list(data = out, cols = cols, numeric_id = numeric_id)
 }
 

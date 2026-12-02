@@ -1,5 +1,15 @@
 # survey160r (development version)
 
+## Fix: `labels` with numeric ids of 100,000 and above (0.91.1)
+
+* In `disposition_recontact()` and `disposition_periods()`, on a dataset whose
+  `campaign_id` is text, `labels` with a numeric (double)
+  `campaign_id` of 100,000 or more matched no campaign, so those campaigns
+  fell in the missing-label group. The ids are now written in full
+  (`"100000"`, not `"1e+05"`) before the join, and a dataset that stores the
+  id as `"1e+05"` still matches. Integer, text and factor ids, and datasets
+  with a numeric `campaign_id`, were not affected.
+
 ## New: `disposition_periods()` (0.91.0)
 
 * `disposition_periods(dataset, by = )` returns one row per number and period in

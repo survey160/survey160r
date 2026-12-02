@@ -184,6 +184,50 @@ test_that("text campaign ids join `labels` as text", {
   expect_identical(d$n_contacted_before, c(0L, 4L, 3L))
 })
 
+test_that("text campaign ids join numeric `labels` ids of 100,000 and above", {
+  skip_if_no_sequence()
+  # as.character(1e5) is "1e+05": a double id must still read as "100000"
+  rows <- sequence_records()
+  rows$campaign_id <- as.character(rows$campaign_id * 100000L)
+  expected <- c(0L, 4L, 3L)
+  for (id in list(1:4 * 1e5, 1:4 * 100000L, as.character(1:4 * 100000L),
+                  factor(1:4 * 100000L))) {
+    labels <- recontact_labels()
+    labels$campaign_id <- id
+    d <- collect_recontact(disposition_recontact(write_sequence_parquet(rows), "project",
+                                                 labels = labels), "project")
+    expect_identical(d$project, c("a1", "a2", "b"))
+    expect_identical(d$n_contacted_before, expected)
+  }
+})
+
+test_that("numeric `labels` ids join a text id as R spells it, a zero and an id over 2^53", {
+  skip_if_no_sequence()
+  rows <- sequence_records()
+  # in the text order of campaigns 1 to 4, which decides same-date sends
+  stored <- c("0", "10000000000000000", "1e+05", "400000")
+  rows$campaign_id <- stored[rows$campaign_id]
+  labels <- recontact_labels()
+  for (id in list(c(-0, 1e16, 1e5, 4e5), I(c(0, 1e16, 1e5, 4e5)))) {
+    labels$campaign_id <- id
+    d <- collect_recontact(disposition_recontact(write_sequence_parquet(rows), "project",
+                                                 labels = labels), "project")
+    expect_identical(d$project, c("a1", "a2", "b"))
+    expect_identical(d$campaigns, c(1L, 1L, 2L))
+    expect_identical(d$n_contacted_before, c(0L, 4L, 3L))
+  }
+  # R spells 1e16 and 1e16 + 2 alike ("1e+16"): only 1e16 takes that stored id
+  labels$campaign_id <- c(0, 1e16, 1e16 + 2, 4e5)
+  rows$campaign_id[rows$campaign_id == "10000000000000000"] <- "1e+16"
+  d <- collect_recontact(disposition_recontact(write_sequence_parquet(rows), "project",
+                                               labels = labels), "project")
+  expect_identical(sum(d$n_sent), nrow(rows))
+  expect_identical(d$project, c("a1", "a2", "b", NA))
+  expect_identical(d$campaigns, rep(1L, 4L))
+  # a classed double keeps its own text
+  expect_identical(.disposition_id_text(as.Date("2026-01-01")), "2026-01-01")
+})
+
 test_that("`by` and `within` are validated", {
   skip_if_no_sequence()
   p <- write_sequence_parquet()
