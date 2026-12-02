@@ -412,6 +412,9 @@ test_that("the opt-out arguments are validated", {
   expect_error(disposition_periods(p, opt_outs = data.frame(phone = "2015550101")),
                "`opt_outs` is missing column\\(s\\): date_added \\(it has 1: phone\\)",
                class = "s160_error")
+  expect_error(disposition_periods(p, opt_outs = data.frame(x = 1)),
+               "`opt_outs` is missing column\\(s\\): phone, date_added \\(it has 1: x\\)",
+               class = "s160_error")
   no_date <- tempfile(fileext = ".parquet")
   on.exit(unlink(no_date), add = TRUE)
   nanoparquet::write_parquet(data.frame(phone = "2015550101", added = 1L), no_date)

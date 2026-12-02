@@ -181,9 +181,19 @@
 # `opt_out_date`. Rows without a phone or a readable date are dropped. Read in
 # DuckDB, not with the in-R opt-out readers, which keep a phone's first row.
 .disposition_periods_opt_list <- function(con, opt_outs, fn) {
+  need <- c("phone", "date_added")
+  check_cols <- function(found) {
+    missing_cols <- setdiff(need, found)
+    if (length(missing_cols) > 0L) {
+      stop_s160(sprintf("`opt_outs` is missing column(s): %s (it has %d: %s).",
+                        paste(missing_cols, collapse = ", "), length(found),
+                        .preview_values(found)), fn = fn)
+    }
+  }
   if (is.data.frame(opt_outs)) {
-    cols <- intersect(c("phone", "date_added"), names(opt_outs))
-    src <- .disposition_lazy_register(con, "opt_outs", as.data.frame(opt_outs)[cols])
+    # checked before registering: DuckDB cannot register a frame with no column
+    check_cols(names(opt_outs))
+    src <- .disposition_lazy_register(con, "opt_outs", as.data.frame(opt_outs)[need])
   } else if (is.character(opt_outs) && length(opt_outs) == 1L && !is.na(opt_outs) &&
                nzchar(opt_outs)) {
     if (!file.exists(opt_outs)) {
@@ -205,13 +215,7 @@
       "with `phone` and `date_added`%s."), .not_got(opt_outs)), fn = fn)
   }
   schema <- DBI::dbGetQuery(con, paste("DESCRIBE SELECT * FROM", src))
-  missing_cols <- setdiff(c("phone", "date_added"), schema$column_name)
-  if (length(missing_cols) > 0L) {
-    found <- if (is.data.frame(opt_outs)) names(opt_outs) else schema$column_name
-    stop_s160(sprintf("`opt_outs` is missing column(s): %s (it has %d: %s).",
-                      paste(missing_cols, collapse = ", "), length(found),
-                      .preview_values(found)), fn = fn)
-  }
+  check_cols(schema$column_name)
   type <- stats::setNames(schema$column_type, schema$column_name)
   paste0(
     "SELECT phone, min(opt_out_date) AS opt_out_date FROM (SELECT ",
