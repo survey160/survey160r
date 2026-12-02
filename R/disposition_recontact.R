@@ -52,13 +52,16 @@
       fn = fn)
   }
   labels <- as.data.frame(labels, stringsAsFactors = FALSE)
+  # DuckDB identifiers are case-insensitive: `project` and `Project` are one
+  # name. Checked on every name, before setdiff() drops an exact repeat.
+  all_lower <- tolower(names(labels))
+  if (anyDuplicated(all_lower) > 0L) {
+    stop_s160(sprintf("`labels` column names must be distinct, whatever the case: %s.",
+                      paste(names(labels)[all_lower %in% all_lower[duplicated(all_lower)]],
+                            collapse = ", ")), fn = fn)
+  }
   cols <- setdiff(names(labels), "campaign_id")
   lower <- tolower(cols)
-  # DuckDB identifiers are case-insensitive: `project` and `Project` are one name
-  if (anyDuplicated(lower) > 0L) {
-    stop_s160(sprintf("`labels` column names must differ by more than case: %s.",
-                      paste(cols[lower %in% lower[duplicated(lower)]], collapse = ", ")), fn = fn)
-  }
   # `completion_known` is a column of the shared base query (.disposition_base_sql)
   clash <- cols[lower %in% tolower(c(source$cols, "completion_known")) |
                   startsWith(lower, "s160_") | .disposition_recontact_reserved(cols)]

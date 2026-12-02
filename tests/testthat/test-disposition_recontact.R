@@ -241,7 +241,10 @@ test_that("`labels` is validated", {
   expect_error(disposition_recontact(p, "Project",
                                      labels = data.frame(campaign_id = 1, project = "a",
                                                          Project = "b", series = "s")),
-               "must differ by more than case: project, Project\\.", class = "s160_error")
+               "must be distinct, whatever the case: project, Project\\.", class = "s160_error")
+  repeated <- data.frame(campaign_id = 1, project = "a", project = "b", check.names = FALSE)
+  expect_error(disposition_recontact(p, "project", labels = repeated),
+               "must be distinct, whatever the case: project, project\\.", class = "s160_error")
   rows <- sequence_records()
   rows$campaign_id <- as.character(rows$campaign_id)
   expect_error(disposition_recontact(write_sequence_parquet(rows), "project",
