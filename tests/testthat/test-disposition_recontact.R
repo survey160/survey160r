@@ -215,6 +215,10 @@ test_that("`labels` is validated", {
                                                          project = "a")),
                "one row per campaign, with no missing or non-numeric id: 1 missing.*1 duplicated",
                class = "s160_error")
+  expect_error(disposition_recontact(p, "Project",
+                                     labels = data.frame(campaign_id = 1, project = "a",
+                                                         Project = "b", series = "s")),
+               "must differ by more than case: project, Project\\.", class = "s160_error")
   rows <- sequence_records()
   rows$campaign_id <- as.character(rows$campaign_id)
   expect_error(disposition_recontact(write_sequence_parquet(rows), "project",
