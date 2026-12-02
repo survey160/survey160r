@@ -235,16 +235,18 @@ test_that("progress = TRUE shows a bar over the days and returns the same paths"
   dir <- withr::local_tempdir()
   cap <- new_capture()
   stub_live_pull(cap)
-  # both streams into one file, as on a console
+  # both streams into one file, as on a console; withr restores the sinks
+  # (and the previous message sink) even if the pull fails
   log <- withr::local_tempfile()
-  con <- file(log, open = "wt")
-  sink(con)
-  sink(con, type = "message")
-  p <- live_metrics_pull("2026-11-01", "2026-11-03", dest = dir, progress = TRUE)
-  sink(type = "message")
-  sink()
-  close(con)
-  raw <- readChar(log, file.size(log))
+  p <- local({
+    con <- file(log, open = "wt")
+    withr::defer(close(con))
+    withr::local_output_sink(con)
+    withr::local_message_sink(con)
+    live_metrics_pull("2026-11-01", "2026-11-03", dest = dir, progress = TRUE)
+  })
+  # text mode writes "\r\n" on Windows
+  raw <- gsub("\r\n", "\n", readChar(log, file.size(log)), fixed = TRUE)
   # the bar ends its line before the summary, and only once
   expect_match(raw, "100%\nPulled 3 live-metrics day")
   expect_false(grepl("\n\n", raw))
@@ -257,10 +259,11 @@ test_that("the progress bar is closed when a download fails", {
     .live_metrics_today = function() as.Date("2026-11-04"),
     .gcs_pull_cached = function(...) stop("network down"))
   out <- withr::local_tempfile()
-  sink(out)
-  err <- tryCatch(live_metrics_pull("2026-11-01", "2026-11-02", dest = dir, progress = TRUE),
-                  error = identity)
-  sink()
+  err <- local({
+    withr::local_output_sink(out)
+    tryCatch(live_metrics_pull("2026-11-01", "2026-11-02", dest = dir, progress = TRUE),
+             error = identity)
+  })
   expect_match(conditionMessage(err), "network down")
   # close() ends the bar's line; without it the output stops at "0%"
   expect_match(readChar(out, file.size(out)), "\n$")
