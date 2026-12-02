@@ -161,6 +161,14 @@ campaign_metrics_records <- function(x, dedup = TRUE) {
   d
 }
 
+# The columns to read for `by`: each name as given and its other spelling
+# (tracker_<x> <-> <x>), so a file holding either one has it read.
+.campaign_metrics_by_columns <- function(by) {
+  short <- names(.CAMPAIGN_METRICS_RENAME)[match(by, .CAMPAIGN_METRICS_RENAME)]
+  stored <- unname(.CAMPAIGN_METRICS_RENAME[by])
+  unique(c(by, short[!is.na(short)], stored[!is.na(stored)]))
+}
+
 # `by` as the records frame names it: a stored tracker_<x> name the frame does
 # not have maps to its short name (a frame that has both keeps the one asked
 # for). Every name must then be a column of `d`.
@@ -211,7 +219,8 @@ campaign_metrics_records <- function(x, dedup = TRUE) {
 #' @param by Character vector of grouping columns, from the cell dimensions
 #'   (\code{campaign_id} (default), \code{registration_id}, \code{brand},
 #'   \code{client}, \code{fielding_location}, \code{mode}), or any other
-#'   stored column (\code{tracker_topic}, ...). The stored names the
+#'   stored column (\code{tracker_topic}, ...) except the latency ones
+#'   (\code{segment}, \code{threshold_min}, ...). The stored names the
 #'   disposition readers use (\code{tracker_client}, ...) work too, and the
 #'   result's column keeps the name you passed.
 #' @param rates Append the funnel rates via \code{\link{funnel_rates}} (default
@@ -235,9 +244,15 @@ campaign_metrics_records <- function(x, dedup = TRUE) {
 campaign_metrics_summary <- function(x, by = "campaign_id", rates = TRUE,
                                      percent = FALSE) {
   asked <- as.character(by)
-  stored <- unname(.CAMPAIGN_METRICS_RENAME[asked])
+  # the latency columns repeat each cell's sends once per segment and threshold
+  latency <- intersect(asked, .CAMPAIGN_METRICS_LATENCY_GRAIN)
+  if (length(latency)) {
+    stop_s160(sprintf(paste0("`by` cannot name %s: the sends repeat on every segment and ",
+                             "threshold row. Use campaign_metrics_latency() for latency."),
+                      paste(latency, collapse = ", ")), fn = "campaign_metrics_summary")
+  }
   d <- .campaign_metrics_one_grain(.campaign_metrics_cells(
-    x, dedup = TRUE, fn = "campaign_metrics_records", extra = c(asked, stored[!is.na(stored)])))
+    x, dedup = TRUE, fn = "campaign_metrics_records", extra = .campaign_metrics_by_columns(asked)))
   if (!"campaign_id" %in% names(d)) {
     stop_s160("`x` has no `campaign_id` column.", fn = "campaign_metrics_summary")
   }
@@ -259,6 +274,13 @@ campaign_metrics_summary <- function(x, by = "campaign_id", rates = TRUE,
 # The latency columns of the projection: the cell keys, the segment and threshold,
 # and the two values that combine across cells (n, and pct_le / mean_delta_min
 # weighted by it).
+# The latency rows of one cell: every column that differs between them (and so
+# repeats the cell's funnel counts).
+.CAMPAIGN_METRICS_LATENCY_GRAIN <- c("segment", "segment_index", "threshold_min", "n", "pct_le",
+                                     "pct_resp_hit_gt", "n_respondents", "pct_resp_worst_gt",
+                                     "mean_delta_min", "p50_delta_min", "p90_delta_min",
+                                     "p95_delta_min", "n_na_parse", "n_na_missing", "n_na_chain")
+
 .CAMPAIGN_METRICS_LATENCY <- c("segment", "segment_index", "threshold_min", "n", "pct_le",
                                "mean_delta_min")
 
@@ -299,7 +321,9 @@ campaign_metrics_summary <- function(x, by = "campaign_id", rates = TRUE,
 #'   \code{\link{campaign_metrics_summary}}: \code{campaign_id} (default),
 #'   \code{date}, \code{hour_local}, \code{registration_id}, \code{brand},
 #'   \code{client}, \code{fielding_location}, \code{mode}, or any stored
-#'   column (\code{tracker_mode}, \code{tracker_topic}, ...).
+#'   column (\code{tracker_mode}, \code{tracker_topic}, \code{segment}, ...).
+#'   Not \code{segment_index} or \code{threshold_min}: the result is always
+#'   grouped by them.
 #' @param segment_index Optional integer vector: keep only these segments.
 #'   \code{NULL} (default) keeps every segment.
 #' @param threshold_min Optional numeric vector: keep only these thresholds
@@ -338,7 +362,7 @@ campaign_metrics_latency <- function(x, by = "campaign_id", segment_index = NULL
   } else {
     # every stored column `by` can name, not only the five renamed dimensions
     .campaign_metrics_read_parquet(x, fn = fn, latency = TRUE,
-                                   extra = c(asked, unname(.CAMPAIGN_METRICS_RENAME[asked])))
+                                   extra = .campaign_metrics_by_columns(asked))
   }
   d <- .campaign_metrics_rename(d)
   need <- c("campaign_id", setdiff(.CAMPAIGN_METRICS_LATENCY, c("segment", "mean_delta_min")))
@@ -348,6 +372,11 @@ campaign_metrics_latency <- function(x, by = "campaign_id", segment_index = NULL
                       paste(miss, collapse = ", "), .columns_hint(d, "x")), fn = fn)
   }
   by <- .campaign_metrics_by(asked, d, fn)
+  fixed <- intersect(by, c("segment_index", "threshold_min"))
+  if (length(fixed)) {
+    stop_s160(sprintf("`by` cannot name %s: the result is always grouped by it.",
+                      paste(fixed, collapse = ", ")), fn = fn)
+  }
   for (arg in c("segment_index", "threshold_min")) {
     v <- get(arg)
     if (!is.null(v) && (!is.numeric(v) || length(v) == 0L || anyNA(v))) {
@@ -366,17 +395,19 @@ campaign_metrics_latency <- function(x, by = "campaign_id", segment_index = NULL
   } else {
     .campaign_metrics_one_grain(d, c("campaign_id", "date", "segment_index", "threshold_min"))
   }
-  labelled <- "campaign_id" %in% by && "segment" %in% names(d)
+  # one label per group when grouped by campaign; a `by` segment is its own key
+  labelled <- "campaign_id" %in% by && "segment" %in% names(d) && !"segment" %in% by
   keys <- c(by, "segment_index", "threshold_min")
   g <- dplyr::summarise(
     dplyr::group_by(d, dplyr::across(dplyr::all_of(keys))),
-    segment = if (labelled) dplyr::first(.data$segment) else NA_character_,
+    s160_label = if (labelled) dplyr::first(.data$segment) else NA_character_,
     campaigns = dplyr::n_distinct(.data$campaign_id),
     pct_le = sum(.data$pct_le * .data$n) / sum(.data$n),
     mean_delta_min = .weighted_mean_na(.data$mean_delta_min, .data$n),
     n = sum(.data$n),
     .groups = "drop")
   g <- as.data.frame(g)
+  if (labelled) g$segment <- g$s160_label
   ord <- do.call(order, c(unname(as.list(g[keys])), list(method = "radix")))
   g <- g[ord, c(by, "segment_index", if (labelled) "segment", "threshold_min", "campaigns", "n",
                 "pct_le", "mean_delta_min"), drop = FALSE]

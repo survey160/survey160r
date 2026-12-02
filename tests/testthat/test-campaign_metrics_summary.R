@@ -115,3 +115,17 @@ test_that("a frame without `date` still sums its day totals (codex-review F1)", 
                   n_engaged = 1, n_opted_in = 0, n_completed = 0)
   expect_identical(campaign_metrics_summary(d)$n_sent, 10)
 })
+
+test_that("`by` refuses the latency columns, which repeat the sends (codex-review F5)", {
+  d <- raw_metrics()
+  d$threshold_min <- d$threshold
+  expect_error(campaign_metrics_summary(d, by = "threshold_min"),
+               "cannot name threshold_min.*campaign_metrics_latency", class = "s160_error")
+})
+
+test_that("a Parquet holding only the short name answers its tracker_* alias (codex-review F7)", {
+  d <- campaign_metrics_records(raw_metrics())
+  path <- withr::local_tempfile(fileext = ".parquet")
+  nanoparquet::write_parquet(d, path)
+  expect_identical(campaign_metrics_summary(path, by = "tracker_mode")$tracker_mode, c("Live", "T2W"))
+})

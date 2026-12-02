@@ -19,7 +19,9 @@ campaign_metrics_latency(
 \code{\link{campaign_metrics_summary}}: \code{campaign_id} (default),
 \code{date}, \code{hour_local}, \code{registration_id}, \code{brand},
 \code{client}, \code{fielding_location}, \code{mode}, or any stored
-column (\code{tracker_mode}, \code{tracker_topic}, ...).}
+column (\code{tracker_mode}, \code{tracker_topic}, \code{segment}, ...).
+Not \code{segment_index} or \code{threshold_min}: the result is always
+grouped by them.}
 
 \item{segment_index}{Optional integer vector: keep only these segments.
 \code{NULL} (default) keeps every segment.}

@@ -112,3 +112,22 @@ test_that("a Parquet path reads any stored `by` column, not only the renamed one
   expect_identical(campaign_metrics_latency(path, by = "tracker_topic")$tracker_topic, c("x", "x", "y"))
   expect_identical(campaign_metrics_latency(path, by = "client")$client, c("a", "a", "b"))
 })
+
+test_that("by segment keeps the label as its key; segment_index and threshold_min are refused (codex-review F6)", {
+  out <- campaign_metrics_latency(latency_cells(), by = "segment")
+  expect_identical(out$segment, c("intro to q1", "intro to q2", "q1 to q2"))
+  expect_identical(names(out)[1:3], c("segment", "segment_index", "threshold_min"))
+  both <- campaign_metrics_latency(latency_cells(), by = c("campaign_id", "segment"))
+  expect_identical(both$segment, c("intro to q1", "q1 to q2", "intro to q2"))
+  expect_error(campaign_metrics_latency(latency_cells(), by = "threshold_min"),
+               "always grouped by it", class = "s160_error")
+})
+
+test_that("a Parquet holding only the short name answers its tracker_* alias (codex-review F7)", {
+  d <- latency_cells()
+  names(d)[names(d) == "tracker_client"] <- "client"
+  path <- withr::local_tempfile(fileext = ".parquet")
+  nanoparquet::write_parquet(d, path)
+  expect_identical(campaign_metrics_latency(path, by = "tracker_client")$tracker_client,
+                   c("a", "a", "b"))
+})
