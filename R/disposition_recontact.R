@@ -17,7 +17,7 @@
 #
 # One sort of the projection (the step number) and one hash aggregate; the
 # `within` windows run over the pairs. The dictionary is two more scans of the
-# group columns.
+# group columns, and the group grain's campaign count a third.
 
 # Columns disposition_recontact() generates, besides one `before_same_<column>`
 # or `n_before_same_<column>` per `within` column.
