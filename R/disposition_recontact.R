@@ -92,7 +92,8 @@
       "dataset has %d: %s)."), paste(unknown, collapse = ", "), length(source$cols),
       .preview_values(source$cols)), fn = fn)
   }
-  bad <- wanted[wanted %in% .DISPOSITION_RECONTACT_GENERATED]
+  bad <- wanted[wanted %in% .DISPOSITION_RECONTACT_GENERATED |
+                  grepl("^n?_?before_same_", tolower(wanted))]
   if (length(bad) > 0L) {
     stop_s160(sprintf(paste0(
       "`by` / `within` cannot use %s: the result has a column of that name (and a ",
@@ -144,7 +145,9 @@
     " ", .disposition_sequence_window(source))
   pairs <- paste0(
     "SELECT phone, s160_g, ",
-    paste(c(sprintf("arg_min(%1$s, s160_step) AS %1$s", w_ids),
+    # arg_min() skips a NULL argument, which would hand a later send's value to
+    # a group whose first send has none: carry 0 for it (the ids start at 1)
+    paste(c(sprintf("nullif(arg_min(coalesce(%1$s, 0), s160_step), 0) AS %1$s", w_ids),
             "min(s160_step) AS s160_first", "min(disposition_date) AS first_date",
             "max(disposition_date) AS last_date", "CAST(count(*) AS INTEGER) AS n_sent"),
           collapse = ", "),

@@ -132,6 +132,11 @@ test_that("a `within` column with several values in a group takes the first send
                                                within = "client", labels = labels), "project")
   expect_identical(d$n_contacted_before, c(0L, 1L))
   expect_identical(d$n_before_same_client, c(0L, 0L))
+  # a missing value on the first send stays missing: b does not take campaign 3's A
+  labels$client <- c("A", NA, "A")
+  d <- collect_recontact(disposition_recontact(write_sequence_parquet(rows), "project",
+                                               within = "client", labels = labels), "project")
+  expect_identical(d$n_before_same_client, c(0L, 0L))
 })
 
 test_that("the scope filters decide which campaigns exist", {
@@ -176,6 +181,10 @@ test_that("`by` and `within` are validated", {
                "neither the dataset nor `labels` has: project", class = "s160_error")
   expect_error(disposition_recontact(p, by = "phone"),
                "cannot use phone", class = "s160_error")
+  rows <- sequence_records()
+  rows$before_same_survey_mode <- 1L
+  expect_error(disposition_recontact(write_sequence_parquet(rows), by = "before_same_survey_mode"),
+               "cannot use before_same_survey_mode", class = "s160_error")
   expect_error(disposition_recontact(p, grain = "campaign"), "should be one of")
   expect_error(disposition_recontact(sequence_records()),
                "must be the disposition Parquet path", class = "s160_error")
