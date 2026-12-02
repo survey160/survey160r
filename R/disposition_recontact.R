@@ -96,9 +96,11 @@
   out <- labels[cols]
   out[["s160_id"]] <- key
   # A text dataset written from such numbers may store the id as R spells it
-  # ("1e+05"): that spelling joins the same label, unless two ids share it.
+  # ("1e+05"): that spelling joins the same label when it reads back as the
+  # same number ("1e+16" for 1e16 + 2 does not).
   spelled <- if (numeric_id) key else as.character(id)
-  other <- spelled != key & !spelled %in% c(key, spelled[duplicated(spelled)])
+  other <- spelled != key &
+    suppressWarnings(as.numeric(spelled) == as.numeric(key)) %in% TRUE
   if (any(other)) {
     out <- rbind(out, replace(out[other, , drop = FALSE], "s160_id", list(spelled[other])))
   }
