@@ -296,3 +296,16 @@ test_that("`labels` is validated", {
                                                          project = "a")),
                "with no missing id: 0 missing.*1 duplicated", class = "s160_error")
 })
+
+test_that("the shared group checks use the reserved-name test they are given", {
+  skip_if_no_sequence()
+  con <- .disposition_lazy_con()
+  source <- .disposition_lazy_source(con, write_sequence_parquet(), "t")
+  none <- function(x) rep(FALSE, length(x))
+  labels <- data.frame(campaign_id = 1:4, n_sent = c("a", "a", "b", "b"))
+  expect_error(.disposition_check_labels(labels, source, "t"), "stored or generated")
+  ok <- .disposition_check_labels(labels, source, "t", reserved = none)
+  expect_identical(ok$cols, "n_sent")
+  expect_identical(.disposition_check_group_cols("n_sent", NULL, source, ok, "t", reserved = none),
+                   "n_sent")
+})
