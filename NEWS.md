@@ -1,5 +1,13 @@
 # survey160r (development version)
 
+## Fix: `disposition_recontact()` labels with numeric ids of 100,000 and above (0.90.1)
+
+* On a dataset whose `campaign_id` is text, `labels` with a numeric (double)
+  `campaign_id` of 100,000 or more matched no campaign, so those campaigns
+  fell in the missing-label group. The ids are now written in full
+  (`"100000"`, not `"1e+05"`) before the join. Integer, text and factor ids,
+  and datasets with a numeric `campaign_id`, were not affected.
+
 ## New: `disposition_recontact()` (0.90.0)
 
 * `disposition_recontact(dataset, by = )` puts the campaigns in groups (each

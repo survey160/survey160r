@@ -38,6 +38,16 @@
   as.character(DBI::dbQuoteIdentifier(con, x))
 }
 
+# Campaign ids as the text a dataset stores. as.character() writes a whole
+# double of 100,000 or more as "1e+05"; those are written in full.
+.disposition_id_text <- function(id) {
+  out <- as.character(id)
+  if (!is.double(id) || is.object(id)) return(out)
+  whole <- is.finite(id) & id == trunc(id) & abs(id) < 2^53
+  out[whole] <- sprintf("%.0f", id[whole])
+  out
+}
+
 # `labels`: NULL, or a data frame with one row per campaign -- a `campaign_id`
 # column and one or more label columns the dataset does not store. Returns the
 # frame ready to register: the id as `s160_id`, typed to compare with the
@@ -72,7 +82,7 @@
   }
   id <- labels[["campaign_id"]]
   numeric_id <- .disposition_numeric_type(source$types[["campaign_id"]])
-  key <- if (numeric_id) suppressWarnings(as.numeric(as.character(id))) else as.character(id)
+  key <- if (numeric_id) suppressWarnings(as.numeric(as.character(id))) else .disposition_id_text(id)
   if (anyNA(key) || anyDuplicated(key) > 0L) {
     stop_s160(sprintf(paste0(
       "`labels$campaign_id` must hold one row per campaign, with no missing%s id: ",

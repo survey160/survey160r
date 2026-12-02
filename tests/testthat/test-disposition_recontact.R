@@ -184,6 +184,23 @@ test_that("text campaign ids join `labels` as text", {
   expect_identical(d$n_contacted_before, c(0L, 4L, 3L))
 })
 
+test_that("text campaign ids join numeric `labels` ids of 100,000 and above", {
+  skip_if_no_sequence()
+  # as.character(1e5) is "1e+05": a double id must still read as "100000"
+  rows <- sequence_records()
+  rows$campaign_id <- as.character(rows$campaign_id * 100000L)
+  expected <- c(0L, 4L, 3L)
+  for (id in list(1:4 * 1e5, 1:4 * 100000L, as.character(1:4 * 100000L),
+                  factor(1:4 * 100000L))) {
+    labels <- recontact_labels()
+    labels$campaign_id <- id
+    d <- collect_recontact(disposition_recontact(write_sequence_parquet(rows), "project",
+                                                 labels = labels), "project")
+    expect_identical(d$project, c("a1", "a2", "b"))
+    expect_identical(d$n_contacted_before, expected)
+  }
+})
+
 test_that("`by` and `within` are validated", {
   skip_if_no_sequence()
   p <- write_sequence_parquet()
