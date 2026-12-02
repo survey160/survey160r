@@ -188,7 +188,8 @@ test_that("by campaign, the history agrees with disposition_steps()", {
   r <- d[d$phone == "2015550105", ]
   expect_identical(r$prior_refusals, c(0L, 1L))
   expect_identical(r$periods_since_last, c(NA, 1L))
-  expect_identical(as.integer(r$days_since_last), c(NA, 31L))
+  expect_type(r$days_since_last, "integer")
+  expect_identical(r$days_since_last, c(NA, 31L))
 })
 
 test_that("with labels, earlier contact agrees with disposition_recontact()", {
@@ -233,4 +234,60 @@ test_that("disposition_recontact() still accepts a `labels` column named `label`
   labels <- data.frame(campaign_id = 1:4, label = c("a", "a", "b", "b"))
   d <- dplyr::collect(disposition_recontact(write_sequence_parquet(), "label", labels = labels))
   expect_identical(d$label[order(d$label)], c("a", "b"))
+})
+
+test_that("period = \"week\": Monday weeks, an index that counts empty weeks, merged campaigns", {
+  skip_if_no_sequence()
+  d <- collect_periods(disposition_periods(write_sequence_parquet(), period = "week"),
+                       c("phone", "period_index"))
+  expect_false("campaign_id" %in% names(d))
+  expect_identical(nrow(d), 12L)
+  one <- d[d$phone == "2015550102", ]
+  expect_equal(one$period_start, as.Date(c("2025-12-29", "2026-01-12", "2026-01-26", "2026-02-23")))
+  expect_identical(one$period_index, c(1L, 3L, 5L, 9L))
+  expect_identical(one$periods_since_last, c(NA, 2L, 2L, 4L))
+  two <- d[d$phone == "2015550103", ]                # two campaigns on one date
+  expect_identical(c(nrow(two), two$n_sent), c(1L, 2L))
+  expect_identical(two$label, "web_complete")
+  none <- d[d$phone == "2015550104", ]               # a row with no date sorts first
+  expect_identical(none$period_index, c(0L, 9L))
+  expect_true(is.na(none$period_start[1]))
+  expect_true(is.na(none$days_since_last[2]))
+})
+
+test_that("period = \"month\"", {
+  skip_if_no_sequence()
+  d <- collect_periods(disposition_periods(write_sequence_parquet(), period = "month"),
+                       c("phone", "period_index"))
+  expect_identical(nrow(d), 11L)
+  jan <- d[d$phone == "2015550102" & d$period_index == 1L, ]
+  expect_identical(jan$n_sent, 2L)
+  expect_identical(jan$label, "undeliverable")
+  expect_equal(jan$period_start, as.Date("2026-01-01"))
+})
+
+test_that("a calendar period rejects `by` and `labels`", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  expect_error(disposition_periods(p, by = "tracker_project", period = "week"),
+               "`period` = \"week\".*`by`.*tracker_project", class = "s160_error")
+  expect_error(disposition_periods(p, labels = periods_labels(), period = "month"),
+               "`period` = \"month\".*`labels`", class = "s160_error")
+})
+
+test_that("the calendar index does not change under phones", {
+  skip_if_no_sequence()
+  d <- collect_periods(disposition_periods(write_sequence_parquet(), period = "week",
+                                           phones = "2015550104"), "period_index")
+  expect_identical(d$period_index, c(0L, 9L))
+})
+
+test_that("a calendar period with no dated row in scope is index 0, not an error", {
+  skip_if_no_sequence()
+  d <- dplyr::collect(disposition_periods(write_sequence_parquet(), period = "month",
+                                          campaign_ids = 1L, phones = "2015550104"))
+  expect_identical(nrow(d), 1L)
+  expect_identical(d$period_index, 0L)
+  expect_true(is.na(d$period_start))
+  expect_s3_class(d$period_start, "Date")
 })

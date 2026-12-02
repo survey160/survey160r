@@ -32,7 +32,9 @@ campaign its own period.}
 per campaign, and one or more label columns to use in \code{by}.}
 
 \item{period}{\code{"group"} (default): a period is a distinct combination
-of the \code{by} values.}
+of the \code{by} values. \code{"week"} (starting Monday) or \code{"month"}:
+a period is a calendar unit of the date; \code{by} and \code{labels} must
+then be left at their defaults and the result has no \code{by} column.}
 
 \item{opt_outs}{Not yet supported; must be \code{NULL}.}
 

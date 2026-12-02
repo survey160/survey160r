@@ -58,6 +58,18 @@
           collapse = " AND "))
 }
 
+# The calendar path of `rows`: the stored rows of `base` with the index (`s160_p`) and
+# start of the week or month of their date. The index counts the units from the
+# earliest one in `base_all` (the scope without the phone filters), empty units
+# included; a row with no date is index 0 with no start.
+.disposition_periods_calendar <- function(base, base_all, unit) {
+  start <- sprintf("CAST(date_trunc('%s', disposition_date) AS DATE)", unit)
+  paste0(
+    "SELECT *, CAST(CASE WHEN period_start IS NULL THEN 0 ELSE date_diff('", unit,
+    "', (SELECT min(", start, ") FROM (", base_all, ")), period_start) + 1 END AS INTEGER) ",
+    "AS s160_p FROM (SELECT *, ", start, " AS period_start FROM (", base, "))")
+}
+
 # One row per (phone, period) of `rows` (see the file header).
 .disposition_periods_cells <- function(con, rows, flags) {
   flags <- .disposition_quote(con, flags)
@@ -75,9 +87,10 @@
 
 # The history of each number, read in period-index order (not in the order of the
 # number's own dates): `cells` plus the earlier periods' counts, the previous
-# period's rank (`s160_prev`), and the gaps to it. Ranks: completes 8-9, replies
-# 3-9, refusals 7.
+# period's rank (`s160_prev`), and the gaps to it. Ranks: completes from
+# "completed" up, replies from "engaged" up, refusals "refused".
 .disposition_periods_history <- function(cells) {
+  rank_of <- function(name) match(name, names(.DISPOSITION_PATH_CODES))
   w <- "OVER (PARTITION BY phone ORDER BY s160_p"
   before <- paste0(w, " ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)")
   prior <- function(cond, name) {
@@ -87,9 +100,9 @@
   paste0(
     "SELECT *, ",
     paste(c(sprintf("CAST(coalesce(count(*) %s, 0) AS INTEGER) AS prior_periods", before),
-            prior("s160_rank >= 8", "prior_completes"),
-            prior("s160_rank >= 3", "prior_replies"),
-            prior("s160_rank = 7", "prior_refusals"),
+            prior(sprintf("s160_rank >= %d", rank_of("completed")), "prior_completes"),
+            prior(sprintf("s160_rank >= %d", rank_of("engaged")), "prior_replies"),
+            prior(sprintf("s160_rank = %d", rank_of("refused")), "prior_refusals"),
             sprintf("lag(s160_rank) %s) AS s160_prev", w),
             sprintf("CAST(s160_p - lag(s160_p) %s) AS INTEGER) AS periods_since_last", w),
             sprintf("CAST(first_date - lag(last_date) %s) AS INTEGER) AS days_since_last", w)),
@@ -105,20 +118,22 @@
         "END")
 }
 
-# The output columns: phone, the `by` values, the period, dates, sends, label,
-# flags, history.
+# The output columns: phone, the `by` values (none when `dict` is NULL, the
+# calendar path), the period, dates, sends, label, flags, history.
 .disposition_periods_named <- function(con, history, dict, by, flags) {
   q <- function(x) .disposition_quote(con, x)
   flags <- q(flags)
   label <- paste(.disposition_rank_name_sql("s160_rank"), "AS label")
   prev <- paste(.disposition_rank_name_sql("s160_prev"), "AS prev_label")
+  keys <- if (is.null(dict)) character(0) else sprintf("s160_d.s160_k%d AS %s", seq_along(by), q(by))
+  join <- if (is.null(dict)) "" else paste0(" JOIN (", dict, ") AS s160_d USING (s160_p)")
   paste0(
-    "SELECT ", paste(c("s160_c.phone", sprintf("s160_d.s160_k%d AS %s", seq_along(by), q(by)),
+    "SELECT ", paste(c("s160_c.phone", keys,
                        "s160_c.s160_p AS period_index", "s160_c.period_start", "first_date",
                        "last_date", "n_sent", label, flags, "prior_periods", "prior_completes",
                        "prior_replies", "prior_refusals", prev, "periods_since_last",
                        "days_since_last"), collapse = ", "),
-    " FROM (", history, ") AS s160_c JOIN (", dict, ") AS s160_d USING (s160_p)")
+    " FROM (", history, ") AS s160_c", join)
 }
 
 #' One row per number and period sent
@@ -133,7 +148,9 @@
 #' @param labels Optional data frame with a \code{campaign_id} column, one row
 #'   per campaign, and one or more label columns to use in \code{by}.
 #' @param period \code{"group"} (default): a period is a distinct combination
-#'   of the \code{by} values.
+#'   of the \code{by} values. \code{"week"} (starting Monday) or \code{"month"}:
+#'   a period is a calendar unit of the date; \code{by} and \code{labels} must
+#'   then be left at their defaults and the result has no \code{by} column.
 #' @param opt_outs Not yet supported; must be \code{NULL}.
 #' @param opt_out_window Days before the first send and after the last send in
 #'   which an opt-out belongs to a period.
@@ -156,28 +173,39 @@ disposition_periods <- function(dataset, by = "campaign_id", labels = NULL,
   period <- match.arg(period)
   terminal <- match.arg(terminal)
   .disposition_lazy_check(fn)
-  if (period != "group") stop_s160("`period` other than \"group\" is not implemented yet.", fn = fn) # nocov
+  if (period != "group" && (!is.null(labels) || !identical(by, "campaign_id"))) {
+    stop_s160(sprintf(paste("`period` = \"%s\" cannot be combined with `labels` or a `by`",
+                            "other than \"campaign_id\" (received by = %s, labels %s)."),
+                      period, paste0("\"", by, "\"", collapse = ", "),
+                      if (is.null(labels)) "NULL" else "given"), fn = fn)
+  }
   if (!is.null(opt_outs)) stop_s160("`opt_outs` is not implemented yet.", fn = fn) # nocov
-  by <- .disposition_check_names(by, "by", fn)
+  if (period == "group") by <- .disposition_check_names(by, "by", fn)
   codes <- .disposition_check_terminal_codes(undeliverable_codes, fn)
   sample_frac <- .disposition_check_sample_frac(sample_frac, fn)
   phones <- .disposition_request_phones(phones)
 
   con <- .disposition_lazy_con()
   source <- .disposition_lazy_source(con, dataset, fn)
-  labels <- .disposition_check_labels(labels, source, fn, reserved = .disposition_periods_reserved)
-  by <- .disposition_check_group_cols(by, NULL, source, labels, fn,
-                                      reserved = .disposition_periods_reserved)
   scope <- .disposition_scope_filters(con, source, campaign_ids, date_from, date_to, fn)
   base <- .disposition_base_sql(con, source, phones, sample_frac,
                                 .disposition_label_sql(con, source, terminal, codes), pre = scope)
   # The dictionary reads every scoped number, so the label letter is not needed.
   base_all <- .disposition_base_sql(con, source, NULL, NULL, "'N'", pre = scope)
   flags <- intersect(.DISPOSITION_PERIOD_FLAGS, source$cols)
-  dict <- .disposition_periods_dict(con, .disposition_recontact_labeled(con, labels, base_all, by),
-                                    by)
-  rows <- .disposition_periods_rows(con, .disposition_recontact_labeled(con, labels, base, by),
-                                    dict, by, flags)
+  dict <- NULL
+  if (period == "group") {
+    labels <- .disposition_check_labels(labels, source, fn,
+                                        reserved = .disposition_periods_reserved)
+    by <- .disposition_check_group_cols(by, NULL, source, labels, fn,
+                                        reserved = .disposition_periods_reserved)
+    dict <- .disposition_periods_dict(con, .disposition_recontact_labeled(con, labels, base_all, by),
+                                      by)
+    rows <- .disposition_periods_rows(con, .disposition_recontact_labeled(con, labels, base, by),
+                                      dict, by, flags)
+  } else {
+    rows <- .disposition_periods_calendar(base, base_all, period)
+  }
   history <- .disposition_periods_history(.disposition_periods_cells(con, rows, flags))
   dplyr::tbl(con, dbplyr::sql(.disposition_periods_named(con, history, dict, by, flags)))
 }
