@@ -1,5 +1,15 @@
 # survey160r (development version)
 
+## New: `disposition_recontact()` (0.90.0)
+
+* `disposition_recontact(dataset, by = )` puts the campaigns in groups (each
+  campaign, a project, a client) and returns, per group, its numbers and how
+  many of them another group had contacted before their first send in this
+  one. `within` adds a count per coarser column (the same client, the same
+  series of waves), `labels` takes your own campaign labels, and
+  `grain = "phone"` returns one row per number and group. It runs inside
+  DuckDB and returns a lazy table, like `disposition_steps()`.
+
 ## Internal: a faster test suite; `latency_report()` on small campaigns (0.89.9)
 
 * `latency_report()` (and `latency_run()`) no longer run a full garbage

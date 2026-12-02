@@ -14,6 +14,7 @@
       disposition_input_columns(available = NULL, population = NULL)
       disposition_paths(dataset, pattern = NULL, phones = NULL, sample_frac = NULL, date_from = NULL, date_to = NULL, terminal = c("raw", "engaged"), undeliverable_codes = .DISPOSITION_UNDELIVERABLE_CODES, max_gap_days = NULL, campaign_ids = NULL)
       disposition_pull(env = .ENV_CHOICES, dest = NULL, bucket = NULL, refresh = FALSE, progress = interactive())
+      disposition_recontact(dataset, by = "campaign_id", within = NULL, labels = NULL, grain = c("group", "phone"), phones = NULL, sample_frac = NULL, campaign_ids = NULL, date_from = NULL, date_to = NULL)
       disposition_records(dataset, phones = NULL, campaign_ids = NULL, date_from = NULL, date_to = NULL, page = NULL, page_size = NULL)
       disposition_run(campaign_id, data, population = NULL, contacted_only = TRUE, field_timezone = "America/New_York")
       disposition_screen(sample, dataset, phone_col = "phone", campaign_ids = NULL, date_from = NULL, date_to = NULL, columns = "summary", as_of = Sys.Date(), undeliverable_codes = .DISPOSITION_UNDELIVERABLE_CODES)

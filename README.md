@@ -25,6 +25,7 @@ R package for accessing Survey160 campaign data, across these areas:
 | Look up a few numbers' contact history | `disposition_summary(dataset, phones = )` (one row per phone) / `disposition_records(dataset, phones = )` (one row per campaign) | [Disposition screening](#disposition-screening) |
 | Funnel rates by carrier, mode, topic, or campaign | `disposition_funnel(dataset, by = "carrier")` | [Disposition screening](#disposition-screening) |
 | Follow what each number did campaign after campaign | `disposition_paths()` (one path per phone) / `disposition_steps()` (one row per campaign) | [Disposition paths](#disposition-paths) |
+| Count, project by project, the numbers that had been contacted before | `disposition_recontact(dataset, by = c("tracker_client", "tracker_project"))` | [Earlier contact by project](#earlier-contact-by-project) |
 | Estimate a planned survey's opt-in and completion rates (reply and engagement on request) from its sample and design, or the sends a target number of completes needs | `completion_model_fit()` (fit from the projection) / `completion_estimate()` (score one survey, with or without a list) / `completion_sample_size()` (sends for a target) | [Completion estimates](#completion-estimates) |
 | Rank or trim a sample by each number's chance of completing, before quoting | `completion_model_fit()` then `completion_score(m, my_sample$phone, dataset = dataset, mode = "T2W")`, then sort on `p_complete` | [Completion estimates](#completion-estimates) |
 | Drop numbers that opted out | `opt_out_pull()` then `opt_out_screen(my_sample, optout)`, then `subset()` on the appended `opted_out` | [Opt-out screening](#opt-out-screening) |
@@ -50,11 +51,11 @@ pak::pkg_install("survey160/survey160r")
 # Recommended: low-memory, fast disposition screening (used automatically when installed)
 install.packages("duckdb")
 
-# Also needed for disposition_steps() / disposition_paths() (the sequence readers)
+# Also needed for disposition_steps() / disposition_paths() / disposition_recontact()
 install.packages(c("DBI", "dbplyr"))
 ```
 
-With `duckdb` installed, `disposition_screen()` reads only your sample's rows from the projection, a campaign- or date-filtered `disposition_records()` / `disposition_summary()` reads only the matching rows, and `disposition_funnel()` groups inside the scan: each takes seconds and a GB or two of RAM at most, so it runs on a laptop. Without it the readers fall back to loading the whole projection, which needs tens of GB. `disposition_steps()` / `disposition_paths()` require `duckdb`, `DBI` and `dbplyr` (no fallback) and return a lazy table you aggregate with `dplyr` verbs, then `collect()`.
+With `duckdb` installed, `disposition_screen()` reads only your sample's rows from the projection, a campaign- or date-filtered `disposition_records()` / `disposition_summary()` reads only the matching rows, and `disposition_funnel()` groups inside the scan: each takes seconds and a GB or two of RAM at most, so it runs on a laptop. Without it the readers fall back to loading the whole projection, which needs tens of GB. `disposition_steps()` / `disposition_paths()` / `disposition_recontact()` require `duckdb`, `DBI` and `dbplyr` (no fallback) and return a lazy table you aggregate with `dplyr` verbs, then `collect()`.
 
 > R-universe rebuilds from `main` and can lag a fresh release by up to ~30 minutes. If a newly added function (for example `disposition_pull()`) is not found after installing from R-universe, get the latest straight from GitHub with the `pak` line above and restart R.
 
@@ -112,6 +113,26 @@ disposition_paths(dataset, "N > E|O > C|W") |> filter(matched) |> count() |> col
 ```
 
 Both need `duckdb`, `DBI` and `dbplyr` (see [Installation](#installation)) and return a lazy table: aggregate with `dplyr` verbs, then `collect()`. The pattern syntax, the history columns and the gap limit are in `?disposition_paths` and `?disposition_steps`.
+
+## Earlier contact by project
+
+`disposition_recontact()` puts the campaigns in groups (each campaign, a project, a client) and counts, for every group, its numbers and how many of them another group had contacted before their first send in this one:
+
+```r
+library(survey160r)
+library(dplyr)
+
+dataset <- disposition_pull()
+
+# This year's projects, against the full history
+disposition_recontact(dataset, by = c("tracker_client", "tracker_project"),
+                      within = "tracker_client") |>
+  filter(first_date >= as.Date("2026-01-01")) |>
+  arrange(desc(contacted_before_rate)) |>
+  collect()
+```
+
+`n_contacted_before` counts the numbers any earlier group contacted and `n_before_same_tracker_client` those an earlier project of the same client contacted. Pass `labels` (a data frame with one row per campaign) to group by your own columns, such as a client name with its spellings merged or a series of waves, and `grain = "phone"` for one row per number and group. It needs `duckdb`, `DBI` and `dbplyr` and returns a lazy table, like the sequence readers. Details are in `?disposition_recontact`.
 
 ## Completion estimates
 
@@ -311,7 +332,7 @@ Common symptoms and fixes:
 | The browser never opens on `s160_gcs_init()` | R has no default browser (a server, a container, some IDE sessions) | `options(browser = "xdg-open")` (or a browser path) and retry, or `s160_gcs_init(adc = TRUE)` after `gcloud auth application-default login` |
 | `disposition_pull(env = "staging")` (or `opt_out_pull`, `campaign_metrics_pull`, `live_metrics_pull`) errors with no staging tier | Those datasets exist only for `prod` and `dev`; staging sends fold into prod | Use `env = "prod"`; `s160_datasets()` lists every dataset's environments |
 | `live_metrics_pull()` says `no file for` today, or the last two days' rates change between pulls | Today's file is first written at 4pm ET, and each run (4pm and 9pm ET) rewrites today and yesterday with the latest delivery codes | Expected -- read the last two days as provisional, or end the range at `date_to = as.Date(format(Sys.time() - 3 * 3600, tz = "America/New_York")) - 2` (ET date, 03:00 cutoff) for final days only |
-| `disposition_steps()` / `disposition_paths()` say a package is missing | The sequence readers need `duckdb`, `DBI` and `dbplyr`, with no in-R fallback | `install.packages(c("duckdb", "DBI", "dbplyr"))` and restart R |
+| `disposition_steps()` / `disposition_paths()` / `disposition_recontact()` say a package is missing | These readers need `duckdb`, `DBI` and `dbplyr`, with no in-R fallback | `install.packages(c("duckdb", "DBI", "dbplyr"))` and restart R |
 | A screen or filter is slow and R's memory balloons | `duckdb` is not installed, so the reader loads the whole projection | `install.packages("duckdb")`; the readers use it automatically |
 | `Using cached disposition projection (12 days old): ...` and you want today's | A cache hit never checks GCS | `disposition_pull(refresh = TRUE)`; same `refresh = TRUE` on the other pulls |
 
