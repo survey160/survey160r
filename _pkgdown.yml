@@ -64,6 +64,7 @@ reference:
   - disposition_steps
   - disposition_paths
   - disposition_recontact
+  - disposition_periods
   - disposition_run
   - disposition_input_columns
 - title: Completion estimates

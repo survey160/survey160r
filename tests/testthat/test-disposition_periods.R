@@ -273,6 +273,11 @@ test_that("a calendar period rejects `by` and `labels`", {
                "`period` = \"week\".*`by`.*tracker_project", class = "s160_error")
   expect_error(disposition_periods(p, labels = periods_labels(), period = "month"),
                "`period` = \"month\".*`labels`", class = "s160_error")
+  # an empty or missing `by` shows what was received, not an empty string
+  expect_error(disposition_periods(p, by = NULL, period = "week"),
+               "received by = NULL, labels NULL", class = "s160_error")
+  expect_error(disposition_periods(p, by = character(0), period = "week"),
+               "received by = character\\(0\\)", class = "s160_error")
 })
 
 test_that("the calendar index does not change under phones", {

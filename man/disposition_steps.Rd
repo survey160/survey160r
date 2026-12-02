@@ -240,5 +240,6 @@ steps |>
 \seealso{
 \code{\link{disposition_paths}} (one row per phone),
   \code{\link{disposition_summary}} (per-phone counts),
-  \code{\link{disposition_records}} (the stored rows)
+  \code{\link{disposition_records}} (the stored rows),
+  \code{\link{disposition_periods}} (one row per number and period)
 }

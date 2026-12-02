@@ -1,5 +1,26 @@
 # survey160r (development version)
 
+## New: `disposition_periods()` (0.91.0)
+
+* `disposition_periods(dataset, by = )` returns one row per number and period in
+  which it was sent (panel or person-period data), with the period's outcome
+  (`label`, the highest-precedence label of the number's rows in it), its
+  `period_index` and `period_start`, the dates, `n_sent` and the stored flags.
+  A period is a group of campaigns (`by`, with `labels` for your own columns,
+  as in `disposition_recontact()`), or a calendar week or month
+  (`period = "week"` / `"month"`). It runs inside DuckDB and returns a lazy
+  table, like `disposition_steps()`.
+* The history columns (`prior_periods`, `prior_completes`, `prior_replies`,
+  `prior_refusals`, `prev_label`, `periods_since_last`, `days_since_last`) read
+  a number's earlier periods in `period_index` order, which follows the
+  periods' start dates, not the number's own dates: it differs from
+  `disposition_steps()` only when periods overlap in time. Indexes do not
+  change under `phones` or `sample_frac`.
+* `opt_outs` (a path from `opt_out_pull()` or a data frame) adds
+  `opt_out_date` and `opted_out`, true on the number's latest period whose
+  dates, widened by `opt_out_window` (default `c(0, 14)` days), hold the
+  opt-out date.
+
 ## New: `disposition_recontact()` (0.90.0)
 
 * `disposition_recontact(dataset, by = )` puts the campaigns in groups (each

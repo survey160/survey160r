@@ -239,38 +239,187 @@
     ") AS s160_o ON s160_h.phone = s160_o.phone)")
 }
 
-#' One row per number and period sent
+#' One row per number and period, with the outcome and the history before it
 #'
-#' Groups a number's campaigns into periods and returns one row per number and
-#' period in which it was sent, with one outcome for the period.
+#' Returns the table a study of "does what a number did before predict what it
+#' does next" starts from: one row per number and period \emph{in which it was
+#' sent}, with the period's outcome and the number's history in earlier
+#' periods. Statistics calls this layout panel or person-period data. It is not
+#' a full grid: a number has no row for a period it was not sent in, and
+#' \code{period_index} says which period each row is, so the periods a set of
+#' numbers missed can be counted from it (see the examples).
+#'
+#' \strong{What a period is.} By default a group of campaigns, defined as in
+#' \code{\link{disposition_recontact}}: \code{by} names one or more stored
+#' columns (\code{campaign_id}, \code{tracker_project}, ...) or columns of
+#' \code{labels}, and each distinct combination of their values is one period.
+#' The default \code{by = "campaign_id"} makes each campaign its own period.
+#' Two campaigns of one period, sent to the same number, become one row:
+#' \code{n_sent} counts them, \code{label} is the highest-precedence label of
+#' the two and each flag is its maximum. With \code{period = "week"}
+#' (starting Monday) or \code{"month"} a period is instead the calendar unit of
+#' the row's \code{disposition_date}; \code{by} and \code{labels} must then be
+#' left at their defaults, and the result has no \code{by} column. Rows with a
+#' missing \code{by} value form one period of their own; scope with
+#' \code{campaign_ids} when that is not wanted. A campaign's stored date is its
+#' last send, so a calendar period is approximate for a campaign that sends over
+#' many days.
+#'
+#' \strong{Period order.} Each period has \code{period_start}, the earliest
+#' \code{disposition_date} of its rows in scope (for a calendar period, the
+#' unit's first day), and \code{period_index}: 1, 2, 3, ... in order of
+#' \code{period_start}. Periods that start on the same date are ordered by
+#' their \code{by} values, so text ids order as text (\code{"10"} before
+#' \code{"9"}). The index is computed over the scoped rows before \code{phones}
+#' and \code{sample_frac} apply, so a sample has the same indexes as the full
+#' table. With a calendar period the index counts every week or month from the
+#' earliest one in scope, empty ones included, so \code{periods_since_last}
+#' is a number of weeks or months. Rows with no \code{disposition_date} do not
+#' count toward \code{period_start}: a group period whose rows all lack a date
+#' has a missing \code{period_start} and sorts first; with a calendar period
+#' such rows form one period with a missing \code{period_start} and
+#' \code{period_index} 0.
+#'
+#' A number's history follows \code{period_index}, not the number's own dates.
+#' \code{\link{disposition_steps}} instead orders each number's campaigns by
+#' that number's own \code{disposition_date}. The two agree unless periods
+#' overlap in time: when two campaigns send over the same days, a number sent
+#' the later-starting one first has a different history in the two readers.
+#'
+#' \strong{Rows and columns.} One row per number and period with at least one
+#' stored row (a stored row is a send). \code{label} uses the names and the
+#' precedence of \code{disposition_steps()} (\code{web_complete},
+#' \code{completed}, \code{refused}, \code{ineligible}, \code{terminated},
+#' \code{opted_in}, \code{engaged}, \code{undeliverable}, \code{non_response},
+#' highest first), labeled per stored row with the same \code{terminal} and
+#' \code{undeliverable_codes} and then reduced over the period; with one
+#' campaign per period it is that campaign's label. The other stored columns
+#' (carrier, tracker fields not in \code{by}) are not carried, since a period
+#' can hold several campaigns. The history columns count earlier periods of the
+#' same number, in \code{period_index} order; the Value section lists each.
+#'
+#' \strong{Opt-outs.} With \code{opt_outs}, the number's opt-out date is
+#' attributed to at most one of its periods. The date is \code{date_added}
+#' reduced to its calendar date in UTC; a date stored as text is read as
+#' \code{YYYY-MM-DD}. A number listed twice keeps its earliest date, and phones
+#' are normalized as in the dataset. A period matches when the date lies
+#' between \code{first_date - opt_out_window[1]} and
+#' \code{last_date + opt_out_window[2]} days; when several periods of a number
+#' match, the one with the highest \code{period_index} gets \code{opted_out}.
+#' \code{label} does not change with the list: the outcome and the opt-out stay
+#' separate columns, and \code{opt_out_date} is on every row of a listed number
+#' so another rule is a \code{mutate()} away. A missing date never matches.
+#'
+#' \strong{Scope.} Every filter applies \emph{before} the history is computed,
+#' as in every other disposition reader: \code{campaign_ids}, \code{date_from}
+#' and \code{date_to} decide which campaigns exist at all, so the history and
+#' the period indexes cover only them, while \code{phones} and
+#' \code{sample_frac} keep or drop all of a number's periods without changing
+#' them. To keep some rows but give them their full history, filter the result
+#' instead, for example \code{filter(period_start >= as.Date("2026-01-01"))}.
+#'
+#' \strong{Resources.} It runs inside DuckDB on the connection, memory limit
+#' and spill directory of \code{\link{disposition_steps}} and needs
+#' \code{duckdb}, \code{DBI} and \code{dbplyr}, with no in-R fallback.
 #'
 #' @inheritParams disposition_steps
 #' @param by Character vector of the column(s) that define a period: stored
 #'   columns or \code{labels} columns. Default \code{"campaign_id"}, each
-#'   campaign its own period.
+#'   campaign its own period. Names the result generates (\code{label},
+#'   \code{period_index}, the flags, ...) are rejected.
 #' @param labels Optional data frame with a \code{campaign_id} column, one row
-#'   per campaign, and one or more label columns to use in \code{by}.
+#'   per campaign, and one or more label columns to use in \code{by}; the other
+#'   columns are not read. A label column may not share a name with a stored
+#'   column. A campaign with no row gets a missing label.
 #' @param period \code{"group"} (default): a period is a distinct combination
 #'   of the \code{by} values. \code{"week"} (starting Monday) or \code{"month"}:
-#'   a period is a calendar unit of the date; \code{by} and \code{labels} must
-#'   then be left at their defaults and the result has no \code{by} column.
+#'   a period is a calendar unit of \code{disposition_date}; \code{by} and
+#'   \code{labels} must then be left at their defaults.
 #' @param opt_outs Optional opt-out list: a Parquet path (from
 #'   \code{opt_out_pull()}) or a data frame with \code{phone} and
 #'   \code{date_added}. Adds \code{opted_out} and \code{opt_out_date}.
 #' @param opt_out_window Two whole non-negative numbers: the days before the
-#'   first send and after the last send in which an opt-out belongs to a
-#'   period. Default \code{c(0, 14)}; another value needs \code{opt_outs}.
+#'   first send and after the last send of a period in which an opt-out belongs
+#'   to it. Default \code{c(0, 14)}; another value needs \code{opt_outs}.
 #' @param sample_frac Optional number in (0, 1]: keep a deterministic sample of
-#'   that fraction of phones, with all of their periods.
-#' @return A lazy \pkg{dbplyr} table: \code{phone}, the \code{by} column(s),
-#'   \code{period_index}, \code{period_start}, \code{first_date},
-#'   \code{last_date}, \code{n_sent}, \code{label}, the stored flags, and the
-#'   history: \code{prior_periods}, \code{prior_completes}, \code{prior_replies},
-#'   \code{prior_refusals}, \code{prev_label}, \code{periods_since_last},
-#'   \code{days_since_last}. With \code{opt_outs}, last: \code{opted_out}
-#'   (\code{TRUE} on the number's latest period whose window holds its
-#'   opt-out date, \code{FALSE} elsewhere) and \code{opt_out_date} (the
-#'   number's earliest list date in UTC, on every row of the number).
+#'   that fraction of phones (by an md5 of the phone, so the same phones on every
+#'   machine and DuckDB version), with all of their periods.
+#' @return A lazy \pkg{dbplyr} table, one row per number and period sent, with
+#'   the columns \code{phone}; the \code{by} column(s); \code{period_index} and
+#'   \code{period_start} (see Period order); \code{first_date} and
+#'   \code{last_date} (the number's earliest and latest
+#'   \code{disposition_date} in the period); \code{n_sent} (the period's
+#'   campaigns sent to the number); \code{label}; then the stored flags
+#'   \code{engaged}, \code{opted_in}, \code{completed}, \code{web_complete},
+#'   \code{refused}, \code{ineligible}, \code{terminated} that the dataset has,
+#'   each at its maximum over the number's rows in the period (missing where
+#'   every row is missing); and the history: \code{prior_periods} (earlier
+#'   periods in which the number was sent), \code{prior_completes} (of those,
+#'   labeled \code{completed} or \code{web_complete}), \code{prior_replies}
+#'   (of those, any label but \code{non_response} and \code{undeliverable}),
+#'   \code{prior_refusals} (labeled \code{refused}), \code{prev_label} (the
+#'   label of the previous sent period, missing on the first),
+#'   \code{periods_since_last} (\code{period_index} minus the previous sent
+#'   period's; 1 means the period just before) and \code{days_since_last}
+#'   (\code{first_date} minus the previous sent period's \code{last_date};
+#'   negative when periods overlap). The last two are missing on a number's
+#'   first period. With \code{period = "week"} or \code{"month"} there are no
+#'   \code{by} columns: \code{period_start} identifies the period. The columns
+#'   \code{opted_out} (\code{TRUE} on the number's latest period whose window
+#'   holds its opt-out date, \code{FALSE} elsewhere) and \code{opt_out_date}
+#'   (the number's earliest list date, missing for a number not on the list)
+#'   exist only when \code{opt_outs} is passed, and come last.
+#' @seealso \code{\link{disposition_steps}} (each number's campaigns in the
+#'   order of its own dates), \code{\link{disposition_recontact}} (the numbers
+#'   a group had contacted before, by group), \code{\link{opt_out_pull}} (the
+#'   opt-out list)
+#' @examples
+#' \dontrun{
+#' library(dplyr)
+#' dataset <- disposition_pull()
+#'
+#' # Each campaign a period. Replies by the number of earlier periods sent,
+#' # among numbers that had not completed before
+#' periods <- disposition_periods(dataset, by = "campaign_id", period = "group")
+#' periods |>
+#'   filter(prior_completes == 0) |>
+#'   group_by(prior_periods) |>
+#'   summarise(n = n(),
+#'             replied = sum(as.integer(!label %in% c("non_response", "undeliverable")),
+#'                           na.rm = TRUE)) |>
+#'   mutate(reply_rate = replied / n) |>
+#'   arrange(prior_periods) |>
+#'   collect()
+#'
+#' # The label of the previous sent period against this one
+#' periods |>
+#'   count(prev_label, label) |>
+#'   collect()
+#'
+#' # Periods not attempted by the numbers first sent in period 1: the last
+#' # period's index minus the periods the number has a row for
+#' last_period <- periods |> summarise(n = max(period_index, na.rm = TRUE)) |> pull(n)
+#' periods |>
+#'   group_by(phone) |>
+#'   summarise(first_period = min(period_index, na.rm = TRUE), n_rows = n()) |>
+#'   filter(first_period == 1L) |>
+#'   mutate(not_attempted = last_period - n_rows) |>
+#'   count(not_attempted) |>
+#'   collect()
+#'
+#' # Your own periods: waves of a project, with opt-outs attributed to a wave
+#' labels <- data.frame(campaign_id = c(101, 102, 103),
+#'                      wave = c("wave 1", "wave 2", "wave 2"))
+#' disposition_periods(dataset, by = "wave", labels = labels, period = "group",
+#'                     opt_outs = opt_out_pull(), opt_out_window = c(0, 14)) |>
+#'   count(wave, opted_out) |>
+#'   collect()
+#'
+#' # Calendar weeks, since the first send in scope
+#' disposition_periods(dataset, period = "week", date_from = "2026-01-01") |>
+#'   count(period_index, period_start) |>
+#'   collect()
+#' }
 #' @export
 disposition_periods <- function(dataset, by = "campaign_id", labels = NULL,
                                 period = c("group", "week", "month"), opt_outs = NULL,
@@ -285,7 +434,7 @@ disposition_periods <- function(dataset, by = "campaign_id", labels = NULL,
   if (period != "group" && (!is.null(labels) || !identical(by, "campaign_id"))) {
     stop_s160(sprintf(paste("`period` = \"%s\" cannot be combined with `labels` or a `by`",
                             "other than \"campaign_id\" (received by = %s, labels %s)."),
-                      period, paste0("\"", by, "\"", collapse = ", "),
+                      period, paste(deparse(by), collapse = ""),
                       if (is.null(labels)) "NULL" else "given"), fn = fn)
   }
   opt_out_window <- .disposition_check_opt_window(opt_out_window, opt_outs, fn)
