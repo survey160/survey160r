@@ -92,3 +92,13 @@ test_that("summary on a real latency report matches latency_funnel()", {
   expect_identical(s$n_sent, sum(f$n_sent))
   expect_identical(s$n_completed, sum(f$n_completed))
 })
+
+test_that("`by` takes the stored tracker_* names and keeps the name passed", {
+  short <- campaign_metrics_summary(raw_metrics(), by = "registration_id")
+  stored <- campaign_metrics_summary(raw_metrics(), by = "tracker_registration_id")
+  expect_identical(names(stored)[1], "tracker_registration_id")
+  expect_identical(unname(stored[-1]), unname(short[-1]))
+  expect_identical(stored$tracker_registration_id, short$registration_id)
+  expect_error(campaign_metrics_summary(raw_metrics(), by = c("brand", "tracker_brand")),
+               "names one column twice: brand", class = "s160_error")
+})

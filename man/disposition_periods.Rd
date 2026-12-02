@@ -235,6 +235,16 @@ disposition_periods(dataset, by = "wave", labels = labels, period = "group",
   count(wave, opted_out) |>
   collect()
 
+# A campaign-level value as a column: each campaign's share of first
+# follow-ups sent within 3 minutes, carried next to every number's period
+latency <- campaign_metrics_latency(campaign_metrics_pull(), segment_index = 1L,
+                                    threshold_min = 3L)
+latency$latency_band <- cut(latency$pct_le, c(-Inf, 50, 80, 95, Inf))
+disposition_periods(dataset, by = c("campaign_id", "latency_band"),
+                    labels = latency[c("campaign_id", "latency_band")]) |>
+  count(latency_band, label) |>
+  collect()
+
 # Calendar weeks, since the first send in scope
 disposition_periods(dataset, period = "week", date_from = "2026-01-01") |>
   count(period_index, period_start) |>

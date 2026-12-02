@@ -7,7 +7,7 @@
 disposition_funnel(
   x,
   by = "carrier",
-  grain = c("day", "all"),
+  grain = c("day", "all", "group"),
   rates = TRUE,
   percent = FALSE
 )
@@ -27,9 +27,11 @@ projection.}
 any stored dimension works (\code{survey_mode}, \code{tracker_client},
 \code{tracker_topic}, ...). Every name must be present in \code{x}.}
 
-\item{grain}{One of \code{"day"} (default) or \code{"all"}. \code{"day"} adds
-\code{disposition_date} to the grouping (one row per \code{(by..., date)});
-\code{"all"} collapses the date axis (one row per \code{by...}).}
+\item{grain}{One of \code{"day"} (default), \code{"all"} or \code{"group"}.
+\code{"day"} adds \code{disposition_date} to the grouping (one row per
+\code{(by..., date)}); \code{"all"} collapses the date axis (one row per
+\code{by...}). \code{"group"} is the same as \code{"all"}, the name
+\code{\link{disposition_recontact}} uses for one row per group.}
 
 \item{rates}{Append the funnel rates via \code{\link{funnel_rates}} (default
 \code{TRUE}): \code{engagement_rate}, \code{opted_in_rate},

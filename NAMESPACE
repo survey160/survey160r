@@ -3,6 +3,7 @@
 S3method(print,completion_model)
 S3method(print,s160_api_conn)
 S3method(summary,completion_model)
+export(campaign_metrics_latency)
 export(campaign_metrics_pull)
 export(campaign_metrics_records)
 export(campaign_metrics_summary)

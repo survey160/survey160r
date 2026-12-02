@@ -244,9 +244,11 @@
 #' @param by Character vector of grouping column name(s). Default \code{"carrier"};
 #'   any stored dimension works (\code{survey_mode}, \code{tracker_client},
 #'   \code{tracker_topic}, ...). Every name must be present in \code{x}.
-#' @param grain One of \code{"day"} (default) or \code{"all"}. \code{"day"} adds
-#'   \code{disposition_date} to the grouping (one row per \code{(by..., date)});
-#'   \code{"all"} collapses the date axis (one row per \code{by...}).
+#' @param grain One of \code{"day"} (default), \code{"all"} or \code{"group"}.
+#'   \code{"day"} adds \code{disposition_date} to the grouping (one row per
+#'   \code{(by..., date)}); \code{"all"} collapses the date axis (one row per
+#'   \code{by...}). \code{"group"} is the same as \code{"all"}, the name
+#'   \code{\link{disposition_recontact}} uses for one row per group.
 #' @param rates Append the funnel rates via \code{\link{funnel_rates}} (default
 #'   \code{TRUE}): \code{engagement_rate}, \code{opted_in_rate},
 #'   \code{opted_in_engaged_rate}, \code{completion_rate}.
@@ -278,9 +280,10 @@
 #' disposition_funnel(records)                 # by carrier, per disposition_date
 #' disposition_funnel(records, grain = "all", percent = TRUE)
 #' @export
-disposition_funnel <- function(x, by = "carrier", grain = c("day", "all"),
+disposition_funnel <- function(x, by = "carrier", grain = c("day", "all", "group"),
                                rates = TRUE, percent = FALSE) {
   grain <- match.arg(grain)
+  if (grain == "group") grain <- "all"
   by <- .disposition_check_names(by, "by", "disposition_funnel")
   group_cols <- unique(c(by, if (grain == "day") "disposition_date"))
   need_funnel <- c("sent", "engaged", "opted_in", "completed")

@@ -211,3 +211,13 @@ test_that("bad `x` errors", {
   expect_error(disposition_funnel(42), "Parquet path")
   expect_error(disposition_funnel(c("a", "b")), "Parquet path")
 })
+
+test_that("grain = \"group\" is the same as grain = \"all\"", {
+  records <- data.frame(
+    phone = c("5551112222", "5553334444"), campaign_id = c(1L, 2L), sent = 1L,
+    engaged = c(1L, 0L), opted_in = 0L, completed = 0L, ineligible = 0L, refused = 0L,
+    carrier = "AT&T", disposition_date = as.Date(c("2026-01-10", "2026-01-11")),
+    stringsAsFactors = FALSE)
+  expect_identical(disposition_funnel(records, grain = "group"),
+                   disposition_funnel(records, grain = "all"))
+})

@@ -88,12 +88,13 @@ reference:
   desc: >
     Download the consolidated per-campaign metrics + recipient-latency
     projection (campaign_all.parquet) from the analytics bucket, read it into
-    analysis-ready cells, and roll it up to funnel counts and rates by any
-    project dimension.
+    analysis-ready cells, and roll it up to funnel counts and rates, or to
+    recipient latency, by any project dimension.
   contents:
   - campaign_metrics_pull
   - campaign_metrics_records
   - campaign_metrics_summary
+  - campaign_metrics_latency
   - funnel_rates
 - title: Live delivery metrics
   desc: >

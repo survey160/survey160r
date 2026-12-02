@@ -3,6 +3,7 @@
     Code
       cat(paste0(names(sig), sig, collapse = "\n"))
     Output
+      campaign_metrics_latency(x, by = "campaign_id", segment_index = NULL, threshold_min = NULL)
       campaign_metrics_pull(env = .ENV_CHOICES, dest = NULL, bucket = NULL, refresh = FALSE, progress = interactive())
       campaign_metrics_records(x, dedup = TRUE)
       campaign_metrics_summary(x, by = "campaign_id", rates = TRUE, percent = FALSE)
@@ -10,7 +11,7 @@
       completion_model_fit(dataset, train_until = Sys.Date(), holdout_months = 5, min_sent = 2000, settle_days = 7, size_break = 50000, targets = .COMPLETION_DEFAULT_TARGETS)
       completion_sample_size(model, target, mode, topic = NULL, loi = NULL, phones = NULL, dataset = NULL, start_date = Sys.Date(), rate = c("completion", "optin", "reply", "engage"))
       completion_score(model, phones, dataset, mode = NULL, start_date = Sys.Date())
-      disposition_funnel(x, by = "carrier", grain = c("day", "all"), rates = TRUE, percent = FALSE)
+      disposition_funnel(x, by = "carrier", grain = c("day", "all", "group"), rates = TRUE, percent = FALSE)
       disposition_input_columns(available = NULL, population = NULL)
       disposition_paths(dataset, pattern = NULL, phones = NULL, sample_frac = NULL, date_from = NULL, date_to = NULL, terminal = c("raw", "engaged"), undeliverable_codes = .DISPOSITION_UNDELIVERABLE_CODES, max_gap_days = NULL, campaign_ids = NULL)
       disposition_periods(dataset, by = "campaign_id", labels = NULL, period = c("group", "week", "month"), opt_outs = NULL, opt_out_window = c(0, 14), phones = NULL, sample_frac = NULL, campaign_ids = NULL, date_from = NULL, date_to = NULL, terminal = c("raw", "engaged"), undeliverable_codes = .DISPOSITION_UNDELIVERABLE_CODES)
@@ -31,7 +32,7 @@
       latency_run(campaign_id, data, config = NULL, run_at = NULL, run_by = NULL, compact = FALSE, ...)
       latency_validate_config(config, data)
       live_metrics_error_rates(x, by = "carrier", codes = "4780", campaign_ids = NULL, date_from = NULL, date_to = NULL, percent = FALSE)
-      live_metrics_pull(date_from = NULL, date_to = NULL, env = .ENV_CHOICES, dest = NULL, refresh = FALSE)
+      live_metrics_pull(date_from = NULL, date_to = NULL, env = .ENV_CHOICES, dest = NULL, refresh = FALSE, progress = interactive())
       live_metrics_records(x, campaign_ids = NULL, date_from = NULL, date_to = NULL)
       opt_out_pull(env = .ENV_CHOICES, dest = NULL, bucket = NULL, refresh = FALSE, progress = interactive())
       opt_out_screen(sample, dataset, phone_col = "phone")

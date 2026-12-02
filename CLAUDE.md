@@ -51,6 +51,7 @@ Secondary conventions:
 - **The token after `s160_`** names the salient concern -- the external system (`s160_gcs_*`) or the format/action (`s160_read_csv`, `s160_csv_header`).
 - **Spell names out**; avoid abbreviations (`disposition`, not `disp`/`dispo`; name helpers to match their column, e.g. `opted_in`, not `optin`).
 - **`lintr::object_length_linter` caps names at 30 characters** -- keep helper names under it.
+- **Internal helpers start with a dot and their domain** (`.disposition_quote()`, `.campaign_metrics_by()`). About 80 older helpers (`build_latency_frame()`, `safe_pct()`, ...) predate the rule and keep their names; tests mock them by name.
 
 ## Argument conventions
 
@@ -62,8 +63,10 @@ Checked by `tests/testthat/test-api_conventions.R` (allowlists and a signature s
 - **New arguments go last**, so positional calls written earlier keep their meaning (`disposition_paths(campaign_ids = )`, 0.83.0).
 - **A pure enumeration is a choice vector, consumed by `match.arg()`** (`grain`, `terminal`, `timestamps`, `env`, `rate`), so the levels show in `args()` and a typo fails at the call. An argument that takes a vector of names (`columns`, `by`, `targets`) is a string or vector default validated by hand (`disposition_steps(columns = )` defaults to a set, not a choice). The CSV readers' `timestamps` goes through `.check_timestamps_arg()`, which does what `match.arg()` does on a single value.
 - **`...` is only a pass-through** to another function (`latency_run()` to `latency_build_config()`, the CSV readers to `fread()`), never a function's own options.
-- **Filters share one vocabulary**: `phones`, `campaign_ids`, `date_from`, `date_to`, in that order, on every reader that has them. `as_of` (screen) and `start_date` (estimate, sample size) are both the reference date history is read up to; the fit's is `train_until`.
-- **Exceptions on record**: `funnel_rates()` and `parse_campaign_timestamps()` are shared helpers without a domain prefix (renaming them breaks callers' scripts for no gain); `target` (a count, sample size) and `targets` (rate names, fit) coexist in the completion family.
+- **Filters share one vocabulary**: `phones`, `campaign_ids`, `date_from`, `date_to`, in that order, on every reader that has them. The DuckDB readers add `sample_frac` right after `phones` (steps, recontact, periods; paths has `campaign_ids` last by the append rule). `as_of` (screen) and `start_date` (estimate, sample size) are both the reference date history is read up to; the fit's is `train_until`.
+- **Exceptions on record**: `funnel_rates()` and `parse_campaign_timestamps()` are shared helpers without a domain prefix (renaming them breaks callers' scripts for no gain); `target` (a count, sample size) and `targets` (rate names, fit) coexist in the completion family. `field_timezone` defaults to `"UTC"` in `latency_build_config()` and to `"America/New_York"` in `disposition_run()`; both are kept, since changing either changes output for callers who omit it.
+- **Dimension names**: the disposition and live-metrics readers use the stored `tracker_*` names; `campaign_metrics_*` returns short names (`client`, `brand`, ...) and accepts either in `by`.
+- **One row per group** is `grain = "all"` (or its alias `"group"`) in `disposition_funnel()` and `grain = "group"` in `disposition_recontact()`.
 
 ## Public repo & release model
 

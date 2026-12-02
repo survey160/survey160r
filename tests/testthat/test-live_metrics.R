@@ -231,6 +231,17 @@ test_that("pull fetches each day, re-fetching only the last two and missing ones
   expect_true(all(vapply(cap$calls, `[[`, "", "bucket") == "s160_analytics_prod"))
 })
 
+test_that("progress = TRUE shows a bar over the days and returns the same paths", {
+  dir <- withr::local_tempdir()
+  cap <- new_capture()
+  stub_live_pull(cap)
+  out <- capture.output(
+    expect_message(p <- live_metrics_pull("2026-11-01", "2026-11-03", dest = dir, progress = TRUE),
+                   "3 live-metrics day"))
+  expect_match(paste(out, collapse = ""), "100%")
+  expect_equal(names(p), c("2026-11-01", "2026-11-02", "2026-11-03"))
+})
+
 test_that("a day cached while it was still open is fetched again, not kept as final", {
   dir <- withr::local_tempdir()
   cache <- file.path(dir, "s160_analytics_prod.live_metrics")
@@ -327,6 +338,7 @@ test_that("pull rejects reversed, mis-parsed and ancient dates, and bad args", {
   expect_error(live_metrics_pull(as.Date("0010-01-20")), "is before 2020-01-01")
   expect_error(live_metrics_pull(as.Date(c("2026-10-01", "2026-10-02"))), "single date")
   expect_error(live_metrics_pull(refresh = NA), "single TRUE or FALSE")
+  expect_error(live_metrics_pull(progress = "yes"), "`progress` must be a single TRUE or FALSE")
   expect_error(live_metrics_pull(dest = ""), "non-empty string")
   expect_error(live_metrics_pull(env = "staging"), "no staging tier")
 })
