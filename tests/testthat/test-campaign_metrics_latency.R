@@ -90,3 +90,25 @@ test_that("a filter that keeps no cell gives an empty result, with or without me
   expect_identical(nrow(out), 0L)
   expect_true("mean_delta_min" %in% names(out))
 })
+
+test_that("a day total without a timed follow-up leaves the hour cells in (codex-review F4)", {
+  d <- latency_cells()[4:5, ]                    # campaign 2, hours 9 and 10
+  day <- d[1, ]
+  day$hour_local <- NA_integer_
+  day$n <- 40L
+  day$pct_le <- NA_real_
+  out <- campaign_metrics_latency(rbind(d, day))
+  expect_identical(out$n, 40L)
+  expect_equal(out$pct_le, 50)
+})
+
+test_that("a Parquet path reads any stored `by` column, not only the renamed ones (codex-review F2)", {
+  d <- latency_cells()
+  d$tracker_topic <- c("x", "x", "x", "y", "y", "y", "y", "x")
+  path <- withr::local_tempfile(fileext = ".parquet")
+  nanoparquet::write_parquet(d, path)
+  expect_equal(campaign_metrics_latency(path, by = "tracker_topic"),
+               campaign_metrics_latency(d, by = "tracker_topic"))
+  expect_identical(campaign_metrics_latency(path, by = "tracker_topic")$tracker_topic, c("x", "x", "y"))
+  expect_identical(campaign_metrics_latency(path, by = "client")$client, c("a", "a", "b"))
+})

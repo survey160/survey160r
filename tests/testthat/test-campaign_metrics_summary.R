@@ -102,3 +102,16 @@ test_that("`by` takes the stored tracker_* names and keeps the name passed", {
   expect_error(campaign_metrics_summary(raw_metrics(), by = c("brand", "tracker_brand")),
                "names one column twice: brand", class = "s160_error")
 })
+
+test_that("a frame with both names groups by the one asked for (codex-review F3)", {
+  d <- raw_metrics()
+  d$mode <- "SMS"
+  expect_identical(campaign_metrics_summary(d, by = "tracker_mode")$tracker_mode, c("Live", "T2W"))
+  expect_identical(campaign_metrics_summary(d, by = "mode")$mode, "SMS")
+})
+
+test_that("a frame without `date` still sums its day totals (codex-review F1)", {
+  d <- data.frame(campaign_id = 1L, hour_local = c(NA, 9L), n_sent = c(10, 10),
+                  n_engaged = 1, n_opted_in = 0, n_completed = 0)
+  expect_identical(campaign_metrics_summary(d)$n_sent, 10)
+})

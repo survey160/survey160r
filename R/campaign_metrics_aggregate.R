@@ -21,8 +21,8 @@
 # column pushdown (col_select), so the wide recipient-latency columns are never
 # read (`latency = TRUE`: the latency columns instead of the funnel counts).
 # Only the columns that exist are requested, so a slimmer projection still
-# reads.
-.campaign_metrics_read_parquet <- function(dataset, fn = NULL, latency = FALSE) {
+# reads. `extra`: more columns to read when present (the `by` columns).
+.campaign_metrics_read_parquet <- function(dataset, fn = NULL, latency = FALSE, extra = NULL) {
   if (!is.character(dataset) || length(dataset) != 1L || !nzchar(dataset)) {
     stop_s160(sprintf("`x` must be a single Parquet path or a data frame%s.",
                       .not_got(dataset)), fn = fn)
@@ -34,7 +34,7 @@
   }
   want <- c("campaign_id", "date", "hour_local",
             unname(.CAMPAIGN_METRICS_RENAME),
-            if (latency) .CAMPAIGN_METRICS_LATENCY else .CAMPAIGN_METRICS_COUNTS)
+            if (latency) .CAMPAIGN_METRICS_LATENCY else .CAMPAIGN_METRICS_COUNTS, extra)
   cols <- intersect(want, nanoparquet::read_parquet_schema(dataset)$name)
   as.data.frame(nanoparquet::read_parquet(dataset, col_select = cols))
 }
@@ -136,28 +136,37 @@ funnel_rates <- function(x, sent = "n_sent", engaged = "n_engaged",
 #' }
 #' @export
 campaign_metrics_records <- function(x, dedup = TRUE) {
+  .campaign_metrics_cells(x, dedup, fn = "campaign_metrics_records")
+}
+
+# The records frame, keeping the `extra` columns too when `x` has them (the
+# summary's `by` columns, stored names included). They are campaign-level, so
+# the dedup is unchanged.
+.campaign_metrics_cells <- function(x, dedup, fn, extra = NULL) {
   d <- if (is.data.frame(x)) {
     as.data.frame(x)
   } else {
-    .campaign_metrics_read_parquet(x, fn = "campaign_metrics_records")
+    .campaign_metrics_read_parquet(x, fn = fn, extra = extra)
   }
   d <- .campaign_metrics_rename(d)
   miss <- setdiff(.CAMPAIGN_METRICS_COUNTS, names(d))
   if (length(miss)) {
     stop_s160(sprintf("`x` is missing funnel column(s): %s (%s).",
                       paste(miss, collapse = ", "), .columns_hint(d, "x")),
-              fn = "campaign_metrics_records")
+              fn = fn)
   }
-  keep <- intersect(c(.CAMPAIGN_METRICS_DIMS, .CAMPAIGN_METRICS_COUNTS), names(d))
+  keep <- intersect(c(.CAMPAIGN_METRICS_DIMS, .CAMPAIGN_METRICS_COUNTS, extra), names(d))
   d <- d[, keep, drop = FALSE]
   if (isTRUE(dedup)) d <- as.data.frame(dplyr::distinct(d))
   d
 }
 
-# `by` as the records frame names it: a stored tracker_<x> name maps to its short
-# name. Every name must then be a column of `d`.
+# `by` as the records frame names it: a stored tracker_<x> name the frame does
+# not have maps to its short name (a frame that has both keeps the one asked
+# for). Every name must then be a column of `d`.
 .campaign_metrics_by <- function(by, d, fn) {
   stored <- match(by, .CAMPAIGN_METRICS_RENAME)
+  stored[by %in% names(d)] <- NA
   by[!is.na(stored)] <- names(.CAMPAIGN_METRICS_RENAME)[stored[!is.na(stored)]]
   if (anyDuplicated(by)) {
     stop_s160(sprintf("`by` names one column twice: %s.",
@@ -181,7 +190,8 @@ campaign_metrics_records <- function(x, dedup = TRUE) {
 # its own day total.
 .campaign_metrics_one_grain <- function(d, keys = c("campaign_id", "date")) {
   if (!"hour_local" %in% names(d) || !anyNA(d$hour_local)) return(d)
-  key <- do.call(paste, c(unname(as.list(d[keys])), sep = "\r"))
+  # a key column the frame lacks (a frame without `date`) is left out, as one value
+  key <- do.call(paste, c(unname(as.list(d[intersect(keys, names(d))])), sep = "\r"))
   is_day <- is.na(d$hour_local)
   d[is_day | !(key %in% key[is_day]), , drop = FALSE]
 }
@@ -200,8 +210,9 @@ campaign_metrics_records <- function(x, dedup = TRUE) {
 #'   \code{\link{campaign_metrics_records}} frame).
 #' @param by Character vector of grouping columns, from the cell dimensions
 #'   (\code{campaign_id} (default), \code{registration_id}, \code{brand},
-#'   \code{client}, \code{fielding_location}, \code{mode}). The stored names
-#'   the disposition readers use (\code{tracker_client}, ...) work too, and the
+#'   \code{client}, \code{fielding_location}, \code{mode}), or any other
+#'   stored column (\code{tracker_topic}, ...). The stored names the
+#'   disposition readers use (\code{tracker_client}, ...) work too, and the
 #'   result's column keeps the name you passed.
 #' @param rates Append the funnel rates via \code{\link{funnel_rates}} (default
 #'   \code{TRUE}).
@@ -223,11 +234,13 @@ campaign_metrics_records <- function(x, dedup = TRUE) {
 #' @export
 campaign_metrics_summary <- function(x, by = "campaign_id", rates = TRUE,
                                      percent = FALSE) {
-  d <- .campaign_metrics_one_grain(campaign_metrics_records(x))
+  asked <- as.character(by)
+  stored <- unname(.CAMPAIGN_METRICS_RENAME[asked])
+  d <- .campaign_metrics_one_grain(.campaign_metrics_cells(
+    x, dedup = TRUE, fn = "campaign_metrics_records", extra = c(asked, stored[!is.na(stored)])))
   if (!"campaign_id" %in% names(d)) {
     stop_s160("`x` has no `campaign_id` column.", fn = "campaign_metrics_summary")
   }
-  asked <- as.character(by)
   by <- .campaign_metrics_by(asked, d, "campaign_metrics_summary")
   g <- dplyr::summarise(
     dplyr::group_by(d, dplyr::across(dplyr::all_of(by))),
@@ -285,8 +298,8 @@ campaign_metrics_summary <- function(x, by = "campaign_id", rates = TRUE,
 #' @param by Character vector of grouping columns, as in
 #'   \code{\link{campaign_metrics_summary}}: \code{campaign_id} (default),
 #'   \code{date}, \code{hour_local}, \code{registration_id}, \code{brand},
-#'   \code{client}, \code{fielding_location}, \code{mode} (or the stored
-#'   \code{tracker_*} names).
+#'   \code{client}, \code{fielding_location}, \code{mode}, or any stored
+#'   column (\code{tracker_mode}, \code{tracker_topic}, ...).
 #' @param segment_index Optional integer vector: keep only these segments.
 #'   \code{NULL} (default) keeps every segment.
 #' @param threshold_min Optional numeric vector: keep only these thresholds
@@ -319,10 +332,13 @@ campaign_metrics_summary <- function(x, by = "campaign_id", rates = TRUE,
 campaign_metrics_latency <- function(x, by = "campaign_id", segment_index = NULL,
                                      threshold_min = NULL) {
   fn <- "campaign_metrics_latency"
+  asked <- as.character(by)
   d <- if (is.data.frame(x)) {
     as.data.frame(x)
   } else {
-    .campaign_metrics_read_parquet(x, fn = fn, latency = TRUE)
+    # every stored column `by` can name, not only the five renamed dimensions
+    .campaign_metrics_read_parquet(x, fn = fn, latency = TRUE,
+                                   extra = c(asked, unname(.CAMPAIGN_METRICS_RENAME[asked])))
   }
   d <- .campaign_metrics_rename(d)
   need <- c("campaign_id", setdiff(.CAMPAIGN_METRICS_LATENCY, c("segment", "mean_delta_min")))
@@ -331,7 +347,6 @@ campaign_metrics_latency <- function(x, by = "campaign_id", segment_index = NULL
     stop_s160(sprintf("`x` is missing latency column(s): %s (%s).",
                       paste(miss, collapse = ", "), .columns_hint(d, "x")), fn = fn)
   }
-  asked <- as.character(by)
   by <- .campaign_metrics_by(asked, d, fn)
   for (arg in c("segment_index", "threshold_min")) {
     v <- get(arg)
@@ -341,14 +356,16 @@ campaign_metrics_latency <- function(x, by = "campaign_id", segment_index = NULL
     }
     if (!is.null(v)) d <- d[d[[arg]] %in% v, , drop = FALSE]
   }
+  # cells without a timed follow-up go first, so a day total with none never
+  # displaces measured hour cells
+  if (!"mean_delta_min" %in% names(d)) d$mean_delta_min <- rep(NA_real_, nrow(d))
+  d <- d[!is.na(d$n) & d$n > 0 & !is.na(d$pct_le), , drop = FALSE]
   d <- if ("hour_local" %in% by) {
     # grouped by hour: the hour cells, never the day totals (hour_local = NA)
     d[!is.na(d$hour_local), , drop = FALSE]
   } else {
     .campaign_metrics_one_grain(d, c("campaign_id", "date", "segment_index", "threshold_min"))
   }
-  if (!"mean_delta_min" %in% names(d)) d$mean_delta_min <- rep(NA_real_, nrow(d))
-  d <- d[!is.na(d$n) & d$n > 0 & !is.na(d$pct_le), , drop = FALSE]
   labelled <- "campaign_id" %in% by && "segment" %in% names(d)
   keys <- c(by, "segment_index", "threshold_min")
   g <- dplyr::summarise(

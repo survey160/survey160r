@@ -12,8 +12,9 @@ campaign_metrics_summary(x, by = "campaign_id", rates = TRUE, percent = FALSE)
 
 \item{by}{Character vector of grouping columns, from the cell dimensions
 (\code{campaign_id} (default), \code{registration_id}, \code{brand},
-\code{client}, \code{fielding_location}, \code{mode}). The stored names
-the disposition readers use (\code{tracker_client}, ...) work too, and the
+\code{client}, \code{fielding_location}, \code{mode}), or any other
+stored column (\code{tracker_topic}, ...). The stored names the
+disposition readers use (\code{tracker_client}, ...) work too, and the
 result's column keeps the name you passed.}
 
 \item{rates}{Append the funnel rates via \code{\link{funnel_rates}} (default
