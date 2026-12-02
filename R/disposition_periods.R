@@ -119,8 +119,9 @@
 }
 
 # The output columns: phone, the `by` values (none when `dict` is NULL, the
-# calendar path), the period, dates, sends, label, flags, history.
-.disposition_periods_named <- function(con, history, dict, by, flags) {
+# calendar path), the period, dates, sends, label, flags, history, and the
+# opt-out columns when `opted`.
+.disposition_periods_named <- function(con, history, dict, by, flags, opted = FALSE) {
   q <- function(x) .disposition_quote(con, x)
   flags <- q(flags)
   label <- paste(.disposition_rank_name_sql("s160_rank"), "AS label")
@@ -132,8 +133,106 @@
                        "s160_c.s160_p AS period_index", "s160_c.period_start", "first_date",
                        "last_date", "n_sent", label, flags, "prior_periods", "prior_completes",
                        "prior_replies", "prior_refusals", prev, "periods_since_last",
-                       "days_since_last"), collapse = ", "),
+                       "days_since_last", if (opted) c("opted_out", "opt_out_date")),
+                     collapse = ", "),
     " FROM (", history, ") AS s160_c", join)
+}
+
+# `opt_out_window`: two whole non-negative numbers of days. A value other than
+# the default c(0, 14) without `opt_outs` would be silently ignored, so it fails.
+.disposition_check_opt_window <- function(opt_out_window, opt_outs, fn) {
+  x <- opt_out_window
+  # is.finite() is FALSE for NA too
+  if (!is.numeric(x) || length(x) != 2L || !all(is.finite(x) & x >= 0 & x == round(x))) {
+    stop_s160(sprintf(paste0(
+      "`opt_out_window` must be two whole non-negative numbers of days, before the first ",
+      "send and after the last (default c(0, 14))%s."),
+      if (is.numeric(x)) paste0(", not ", paste(deparse(x), collapse = "")) else .not_got(x)),
+      fn = fn)
+  }
+  x <- as.numeric(x)
+  if (is.null(opt_outs) && !identical(x, c(0, 14))) {
+    stop_s160(sprintf(paste0("`opt_out_window` applies only with `opt_outs`, which is NULL ",
+                             "(received opt_out_window = %s)."), paste(deparse(x), collapse = "")),
+              fn = fn)
+  }
+  x
+}
+
+# A stored date or time column as its calendar date in UTC, without the `icu`
+# extension (fetched at run time, so it can be missing offline): a timestamp
+# goes through its epoch count, floored to whole days (epoch() and a cast of a
+# TIMESTAMP WITH TIME ZONE need icu; epoch_us() / epoch_ns() do not). Text and
+# other types are read as "YYYY-MM-DD"; what does not parse is NULL.
+.disposition_utc_date_sql <- function(col, type) {
+  if (identical(type, "DATE")) return(col)
+  if (!startsWith(type, "TIMESTAMP")) return(sprintf("TRY_CAST(CAST(%s AS VARCHAR) AS DATE)", col))
+  ns <- identical(type, "TIMESTAMP_NS")
+  v <- sprintf("%s(%s)", if (ns) "epoch_ns" else "epoch_us", col)
+  day <- if (ns) "86400000000000" else "86400000000"
+  # `//` and `%` truncate toward zero: one day less for an instant before 1970
+  # that is not at midnight.
+  sprintf(paste0("DATE '1970-01-01' + CAST(%1$s // %2$s - CASE WHEN %1$s %% %2$s < 0 ",
+                 "THEN 1 ELSE 0 END AS INTEGER)"), v, day)
+}
+
+# The opt-out list (a Parquet path or a data frame with `phone` and
+# `date_added`) as SQL: one row per normalized phone with its earliest date as
+# `opt_out_date`. Rows without a phone or a readable date are dropped. Read in
+# DuckDB, not with the in-R opt-out readers, which keep a phone's first row.
+.disposition_periods_opt_list <- function(con, opt_outs, fn) {
+  if (is.data.frame(opt_outs)) {
+    cols <- intersect(c("phone", "date_added"), names(opt_outs))
+    src <- .disposition_lazy_register(con, "opt_outs", as.data.frame(opt_outs)[cols])
+  } else if (is.character(opt_outs) && length(opt_outs) == 1L && !is.na(opt_outs) &&
+               nzchar(opt_outs)) {
+    if (!file.exists(opt_outs)) {
+      stop_s160(paste(c(sprintf(paste0("`opt_outs` file not found: %s. opt_out_pull() downloads ",
+                                       "the list and returns its path."), opt_outs),
+                        .path_hint(opt_outs)), collapse = " "), fn = fn)
+    }
+    resolved <- normalizePath(opt_outs, mustWork = TRUE)
+    if (grepl("[*?[]", resolved)) {
+      stop_s160(sprintf(paste0(
+        "`opt_outs` must resolve to a literal file path; DuckDB would expand the glob ",
+        "character(s) in %s and read other files too. Rename or copy the file."),
+        resolved), fn = fn)
+    }
+    src <- paste0("read_parquet(", DBI::dbQuoteString(con, resolved), ")")
+  } else {
+    stop_s160(sprintf(paste0(
+      "`opt_outs` must be an opt-out Parquet path (from opt_out_pull()) or a data frame ",
+      "with `phone` and `date_added`%s."), .not_got(opt_outs)), fn = fn)
+  }
+  schema <- DBI::dbGetQuery(con, paste("DESCRIBE SELECT * FROM", src))
+  missing_cols <- setdiff(c("phone", "date_added"), schema$column_name)
+  if (length(missing_cols) > 0L) {
+    found <- if (is.data.frame(opt_outs)) names(opt_outs) else schema$column_name
+    stop_s160(sprintf("`opt_outs` is missing column(s): %s (it has %d: %s).",
+                      paste(missing_cols, collapse = ", "), length(found),
+                      .preview_values(found)), fn = fn)
+  }
+  type <- stats::setNames(schema$column_type, schema$column_name)
+  paste0(
+    "SELECT phone, min(opt_out_date) AS opt_out_date FROM (SELECT ",
+    .disposition_phone_sql(.disposition_text_sql("phone", type[["phone"]])), " AS phone, ",
+    .disposition_utc_date_sql("date_added", type[["date_added"]]), " AS opt_out_date FROM ",
+    src, ") WHERE phone IS NOT NULL AND opt_out_date IS NOT NULL GROUP BY phone")
+}
+
+# `history` plus the number's `opt_out_date` and `opted_out`: TRUE on the
+# number's highest-index period whose dates, widened by `window` (days before
+# the first send, after the last), hold the opt-out date. A missing date never
+# matches, so `opted_out` is never missing.
+.disposition_periods_opted <- function(history, opt_list, window) {
+  match <- sprintf(paste0("coalesce(date_diff('day', s160_h.first_date, s160_o.opt_out_date) >= -%.0f ",
+                          "AND date_diff('day', s160_h.last_date, s160_o.opt_out_date) <= %.0f, ",
+                          "false)"), window[1], window[2])
+  paste0(
+    "SELECT * EXCLUDE (s160_m), s160_m AND s160_p = max(CASE WHEN s160_m THEN s160_p END) ",
+    "OVER (PARTITION BY phone) AS opted_out FROM (SELECT s160_h.*, s160_o.opt_out_date, ",
+    match, " AS s160_m FROM (", history, ") AS s160_h LEFT JOIN (", opt_list,
+    ") AS s160_o ON s160_h.phone = s160_o.phone)")
 }
 
 #' One row per number and period sent
@@ -151,9 +250,12 @@
 #'   of the \code{by} values. \code{"week"} (starting Monday) or \code{"month"}:
 #'   a period is a calendar unit of the date; \code{by} and \code{labels} must
 #'   then be left at their defaults and the result has no \code{by} column.
-#' @param opt_outs Not yet supported; must be \code{NULL}.
-#' @param opt_out_window Days before the first send and after the last send in
-#'   which an opt-out belongs to a period.
+#' @param opt_outs Optional opt-out list: a Parquet path (from
+#'   \code{opt_out_pull()}) or a data frame with \code{phone} and
+#'   \code{date_added}. Adds \code{opted_out} and \code{opt_out_date}.
+#' @param opt_out_window Two whole non-negative numbers: the days before the
+#'   first send and after the last send in which an opt-out belongs to a
+#'   period. Default \code{c(0, 14)}; another value needs \code{opt_outs}.
 #' @param sample_frac Optional number in (0, 1]: keep a deterministic sample of
 #'   that fraction of phones, with all of their periods.
 #' @return A lazy \pkg{dbplyr} table: \code{phone}, the \code{by} column(s),
@@ -161,7 +263,10 @@
 #'   \code{last_date}, \code{n_sent}, \code{label}, the stored flags, and the
 #'   history: \code{prior_periods}, \code{prior_completes}, \code{prior_replies},
 #'   \code{prior_refusals}, \code{prev_label}, \code{periods_since_last},
-#'   \code{days_since_last}.
+#'   \code{days_since_last}. With \code{opt_outs}, last: \code{opted_out}
+#'   (\code{TRUE} on the number's latest period whose window holds its
+#'   opt-out date, \code{FALSE} elsewhere) and \code{opt_out_date} (the
+#'   number's earliest list date in UTC, on every row of the number).
 #' @export
 disposition_periods <- function(dataset, by = "campaign_id", labels = NULL,
                                 period = c("group", "week", "month"), opt_outs = NULL,
@@ -179,7 +284,7 @@ disposition_periods <- function(dataset, by = "campaign_id", labels = NULL,
                       period, paste0("\"", by, "\"", collapse = ", "),
                       if (is.null(labels)) "NULL" else "given"), fn = fn)
   }
-  if (!is.null(opt_outs)) stop_s160("`opt_outs` is not implemented yet.", fn = fn) # nocov
+  opt_out_window <- .disposition_check_opt_window(opt_out_window, opt_outs, fn)
   if (period == "group") by <- .disposition_check_names(by, "by", fn)
   codes <- .disposition_check_terminal_codes(undeliverable_codes, fn)
   sample_frac <- .disposition_check_sample_frac(sample_frac, fn)
@@ -207,5 +312,10 @@ disposition_periods <- function(dataset, by = "campaign_id", labels = NULL,
     rows <- .disposition_periods_calendar(base, base_all, period)
   }
   history <- .disposition_periods_history(.disposition_periods_cells(con, rows, flags))
-  dplyr::tbl(con, dbplyr::sql(.disposition_periods_named(con, history, dict, by, flags)))
+  opted <- !is.null(opt_outs)
+  if (opted) {
+    history <- .disposition_periods_opted(history, .disposition_periods_opt_list(con, opt_outs, fn),
+                                          opt_out_window)
+  }
+  dplyr::tbl(con, dbplyr::sql(.disposition_periods_named(con, history, dict, by, flags, opted)))
 }

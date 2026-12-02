@@ -291,3 +291,151 @@ test_that("a calendar period with no dated row in scope is index 0, not an error
   expect_true(is.na(d$period_start))
   expect_s3_class(d$period_start, "Date")
 })
+
+# The opt-out list: 0101 two weeks into campaign 2; 0105 42 days after its last
+# send; 0103 listed twice with a leading 1, earliest 02-03 (both its periods match).
+periods_opt_outs <- function() {
+  data.frame(phone = c("2015550101", "2015550105", "12015550103", "12015550103"),
+             date_added = as.Date(c("2026-02-10", "2026-03-15", "2026-02-05", "2026-02-03")))
+}
+
+test_that("an opt-out marks one period inside the window", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  d <- collect_periods(disposition_periods(p, opt_outs = periods_opt_outs()),
+                       c("phone", "campaign_id"))
+  expect_identical(tail(names(d), 2L), c("opted_out", "opt_out_date"))
+  expect_identical(d$opted_out[d$phone == "2015550101"], c(FALSE, TRUE, FALSE))
+  expect_equal(unique(d$opt_out_date[d$phone == "2015550101"]), as.Date("2026-02-10"))
+  expect_identical(d$opted_out[d$phone == "2015550105"], c(FALSE, FALSE))   # 42 days after
+  expect_equal(unique(d$opt_out_date[d$phone == "2015550105"]), as.Date("2026-03-15"))
+  three <- d[d$phone == "2015550103", ]              # listed twice, stored with a leading 1
+  expect_equal(unique(three$opt_out_date), as.Date("2026-02-03"))
+  expect_identical(three$opted_out, c(FALSE, TRUE))  # both match: the later period
+  expect_identical(unique(d$opted_out[d$phone == "2015550102"]), FALSE)
+  expect_true(all(is.na(d$opt_out_date[d$phone == "2015550102"])))
+  plain <- collect_periods(disposition_periods(p), c("phone", "campaign_id"))
+  expect_identical(d$label, plain$label)             # the label does not change
+  expect_false("opted_out" %in% names(plain))
+})
+
+test_that("opt_out_window widens the match on both sides", {
+  skip_if_no_sequence()
+  d <- collect_periods(disposition_periods(write_sequence_parquet(), opt_outs = periods_opt_outs(),
+                                           opt_out_window = c(21, 14)), c("phone", "campaign_id"))
+  expect_identical(d$opted_out[d$phone == "2015550101"], c(FALSE, FALSE, TRUE))
+  none <- collect_periods(disposition_periods(write_sequence_parquet(), opt_outs = periods_opt_outs(),
+                                              opt_out_window = c(0, 0)), c("phone", "campaign_id"))
+  expect_identical(sum(none$opted_out), 0L)
+})
+
+test_that("a Parquet list, a timestamp, a text date and a numeric phone give the same result", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  read <- function(opt_outs) {
+    collect_periods(disposition_periods(p, opt_outs = opt_outs), c("phone", "campaign_id"))
+  }
+  by_date <- read(data.frame(phone = "2015550101", date_added = as.Date("2026-02-10")))
+  stamp <- data.frame(phone = "2015550101",
+                      date_added = as.POSIXct("2026-02-10 23:30:00", tz = "UTC"))
+  path <- tempfile(fileext = ".parquet")
+  on.exit(unlink(path), add = TRUE)
+  nanoparquet::write_parquet(stamp, path)
+  from_path <- read(path)
+  expect_equal(unique(from_path$opt_out_date[from_path$phone == "2015550101"]),
+               as.Date("2026-02-10"))
+  expect_identical(from_path, by_date)
+  expect_identical(read(stamp), by_date)
+  expect_identical(read(data.frame(phone = 2015550101, date_added = "2026-02-10")), by_date)
+  expect_s3_class(by_date$opt_out_date, "Date")
+  expect_type(by_date$opted_out, "logical")
+})
+
+test_that("a timestamp floors to its UTC date, before 1970 and at nanoseconds too", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  dates <- function(opt_outs) {
+    d <- collect_periods(disposition_periods(p, opt_outs = opt_outs), c("phone", "campaign_id"))
+    d <- unique(d[!is.na(d$opt_out_date), c("phone", "opt_out_date")])
+    d$opt_out_date[order(d$phone)]
+  }
+  half <- as.POSIXct("1969-12-31 23:59:59", tz = "UTC") + 0.5
+  expect_equal(dates(data.frame(phone = c("2015550101", "2015550102"),
+                                date_added = c(half, as.POSIXct("1965-03-01 12:00:00", tz = "UTC")))),
+               as.Date(c("1969-12-31", "1965-03-01")))
+  path <- tempfile(fileext = ".parquet")
+  on.exit(unlink(path), add = TRUE)
+  con <- DBI::dbConnect(duckdb::duckdb())
+  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+  DBI::dbExecute(con, sprintf(paste0(
+    "COPY (SELECT * FROM (VALUES ('2015550101', TIMESTAMP_NS '1969-12-31 23:59:59.999999999'), ",
+    "('2015550102', TIMESTAMP_NS '2026-02-10 23:59:59.999999999')) AS t(phone, date_added)) ",
+    "TO '%s' (FORMAT parquet)"), path))
+  expect_equal(dates(path), as.Date(c("1969-12-31", "2026-02-10")))
+})
+
+test_that("a list that matches no number, or an empty one, adds the columns all FALSE", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  plain <- collect_periods(disposition_periods(p), c("phone", "campaign_id"))
+  lists <- list(data.frame(phone = "2015559999", date_added = as.Date("2026-02-10")),
+                data.frame(phone = character(0), date_added = as.Date(character(0))))
+  for (opt_outs in lists) {
+    d <- collect_periods(disposition_periods(p, opt_outs = opt_outs), c("phone", "campaign_id"))
+    expect_identical(tail(names(d), 2L), c("opted_out", "opt_out_date"))
+    expect_identical(d$opted_out, rep(FALSE, nrow(plain)))
+    expect_true(all(is.na(d$opt_out_date)))
+    expect_s3_class(d$opt_out_date, "Date")
+    expect_identical(d[names(plain)], plain)
+  }
+})
+
+test_that("with a calendar period, a row with no date is never the opted-out one", {
+  skip_if_no_sequence()
+  d <- collect_periods(disposition_periods(write_sequence_parquet(), period = "week",
+                                           opt_outs = data.frame(phone = "2015550104",
+                                                                 date_added = as.Date("2026-03-05"))),
+                       c("phone", "period_index"))
+  four <- d[d$phone == "2015550104", ]
+  expect_identical(four$period_index, c(0L, 9L))
+  expect_identical(four$opted_out, c(FALSE, TRUE))
+  expect_equal(four$opt_out_date, as.Date(c("2026-03-05", "2026-03-05")))
+})
+
+test_that("the opt-out arguments are validated", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  expect_error(disposition_periods(p, opt_outs = 1),
+               "`opt_outs` must be an opt-out Parquet path .*, not 1\\.", class = "s160_error")
+  expect_error(disposition_periods(p, opt_outs = "no-such-opt-outs.parquet"),
+               "`opt_outs` file not found: no-such-opt-outs.parquet", class = "s160_error")
+  expect_error(disposition_periods(p, opt_outs = data.frame(phone = "2015550101")),
+               "`opt_outs` is missing column\\(s\\): date_added \\(it has 1: phone\\)",
+               class = "s160_error")
+  no_date <- tempfile(fileext = ".parquet")
+  on.exit(unlink(no_date), add = TRUE)
+  nanoparquet::write_parquet(data.frame(phone = "2015550101", added = 1L), no_date)
+  expect_error(disposition_periods(p, opt_outs = no_date),
+               "missing column\\(s\\): date_added \\(it has 2: phone, added\\)", class = "s160_error")
+  dir <- file.path(tempfile(), "list[1]")
+  dir.create(dir, recursive = TRUE)
+  on.exit(unlink(dirname(dir), recursive = TRUE), add = TRUE)
+  nanoparquet::write_parquet(periods_opt_outs(), file.path(dir, "o.parquet"))
+  expect_error(disposition_periods(p, opt_outs = file.path(dir, "o.parquet")),
+               "`opt_outs` must resolve to a literal file path", class = "s160_error")
+  expect_error(disposition_periods(p, opt_outs = periods_opt_outs(), opt_out_window = c(-1, 14)),
+               "`opt_out_window` must be two whole non-negative numbers.*, not c\\(-1, 14\\)",
+               class = "s160_error")
+  expect_error(disposition_periods(p, opt_outs = periods_opt_outs(), opt_out_window = 7),
+               "`opt_out_window` must be two whole non-negative numbers.*, not 7\\.",
+               class = "s160_error")
+  expect_error(disposition_periods(p, opt_outs = periods_opt_outs(), opt_out_window = c(0, 1.5)),
+               "`opt_out_window` must be two whole", class = "s160_error")
+  expect_error(disposition_periods(p, opt_outs = periods_opt_outs(), opt_out_window = c("0", "7")),
+               "`opt_out_window` must be two whole.*, not a character vector of length 2",
+               class = "s160_error")
+  expect_error(disposition_periods(p, opt_out_window = c(0, 7)),
+               "`opt_out_window` applies only with `opt_outs`.*c\\(0, 7\\)", class = "s160_error")
+  # the default, written as integers, is the default
+  expect_false("opted_out" %in% names(dplyr::collect(disposition_periods(p, opt_out_window = c(0L, 14L)))))
+})

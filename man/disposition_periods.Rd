@@ -36,10 +36,13 @@ of the \code{by} values. \code{"week"} (starting Monday) or \code{"month"}:
 a period is a calendar unit of the date; \code{by} and \code{labels} must
 then be left at their defaults and the result has no \code{by} column.}
 
-\item{opt_outs}{Not yet supported; must be \code{NULL}.}
+\item{opt_outs}{Optional opt-out list: a Parquet path (from
+\code{opt_out_pull()}) or a data frame with \code{phone} and
+\code{date_added}. Adds \code{opted_out} and \code{opt_out_date}.}
 
-\item{opt_out_window}{Days before the first send and after the last send in
-which an opt-out belongs to a period.}
+\item{opt_out_window}{Two whole non-negative numbers: the days before the
+first send and after the last send in which an opt-out belongs to a
+period. Default \code{c(0, 14)}; another value needs \code{opt_outs}.}
 
 \item{phones}{Optional character vector of phone numbers; keeps only these
 phones (all of their campaigns), and a number with no campaign has no row
@@ -78,7 +81,10 @@ A lazy \pkg{dbplyr} table: \code{phone}, the \code{by} column(s),
   \code{last_date}, \code{n_sent}, \code{label}, the stored flags, and the
   history: \code{prior_periods}, \code{prior_completes}, \code{prior_replies},
   \code{prior_refusals}, \code{prev_label}, \code{periods_since_last},
-  \code{days_since_last}.
+  \code{days_since_last}. With \code{opt_outs}, last: \code{opted_out}
+  (\code{TRUE} on the number's latest period whose window holds its
+  opt-out date, \code{FALSE} elsewhere) and \code{opt_out_date} (the
+  number's earliest list date in UTC, on every row of the number).
 }
 \description{
 Groups a number's campaigns into periods and returns one row per number and
