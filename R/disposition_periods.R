@@ -13,7 +13,8 @@
 #          joined on the `by` values (a missing value is a period too).
 #   cells  one per (phone, period): dates, sends, the label's rank
 #          (`s160_rank`, its position in .DISPOSITION_PATH_CODES) and the flags.
-#   named  the `by` values put back in place of the index, the rank as a name.
+#   history  the earlier periods' counts and gaps, by period index.
+#   named  the `by` values put back in place of the index, the ranks as names.
 #
 # The heavy steps carry the integer index; the `by` text is joined at the end.
 
@@ -46,9 +47,8 @@
 }
 
 # The labeled rows with their period's index and start.
-.disposition_periods_rows <- function(con, source, labeled, dict, by) {
+.disposition_periods_rows <- function(con, labeled, dict, by, flags) {
   q <- function(x) .disposition_quote(con, x)
-  flags <- intersect(.DISPOSITION_PERIOD_FLAGS, source$cols)
   paste0(
     "SELECT ", paste(c("s160_l.phone", "s160_l.disposition_date", "s160_l.s160_code",
                        paste0("s160_l.", q(flags)), "s160_d.s160_p", "s160_d.period_start"),
@@ -59,8 +59,8 @@
 }
 
 # One row per (phone, period) of `rows` (see the file header).
-.disposition_periods_cells <- function(con, source, rows) {
-  flags <- .disposition_quote(con, intersect(.DISPOSITION_PERIOD_FLAGS, source$cols))
+.disposition_periods_cells <- function(con, rows, flags) {
+  flags <- .disposition_quote(con, flags)
   rank <- paste("CASE s160_code",
                 paste(sprintf("WHEN '%s' THEN %d", .DISPOSITION_PATH_CODES,
                               seq_along(.DISPOSITION_PATH_CODES)), collapse = " "),
@@ -73,19 +73,52 @@
     " FROM (", rows, ") GROUP BY phone, s160_p, period_start")
 }
 
-# The output columns: phone, the `by` values, the period, dates, sends, label, flags.
-.disposition_periods_named <- function(con, source, cells, dict, by) {
+# The history of each number, read in period-index order (not in the order of the
+# number's own dates): `cells` plus the earlier periods' counts, the previous
+# period's rank (`s160_prev`), and the gaps to it. Ranks: completes 8-9, replies
+# 3-9, refusals 7.
+.disposition_periods_history <- function(cells) {
+  w <- "OVER (PARTITION BY phone ORDER BY s160_p"
+  before <- paste0(w, " ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)")
+  prior <- function(cond, name) {
+    sprintf("CAST(coalesce(sum(CASE WHEN %s THEN 1 ELSE 0 END) %s, 0) AS INTEGER) AS %s",
+            cond, before, name)
+  }
+  paste0(
+    "SELECT *, ",
+    paste(c(sprintf("CAST(coalesce(count(*) %s, 0) AS INTEGER) AS prior_periods", before),
+            prior("s160_rank >= 8", "prior_completes"),
+            prior("s160_rank >= 3", "prior_replies"),
+            prior("s160_rank = 7", "prior_refusals"),
+            sprintf("lag(s160_rank) %s) AS s160_prev", w),
+            sprintf("CAST(s160_p - lag(s160_p) %s) AS INTEGER) AS periods_since_last", w),
+            sprintf("CAST(first_date - lag(last_date) %s) AS INTEGER) AS days_since_last", w)),
+          collapse = ", "),
+    " FROM (", cells, ")")
+}
+
+# The label name of a rank column (see .DISPOSITION_PATH_CODES).
+.disposition_rank_name_sql <- function(col) {
+  paste("CASE", col,
+        paste(sprintf("WHEN %d THEN '%s'", seq_along(.DISPOSITION_PATH_CODES),
+                      names(.DISPOSITION_PATH_CODES)), collapse = " "),
+        "END")
+}
+
+# The output columns: phone, the `by` values, the period, dates, sends, label,
+# flags, history.
+.disposition_periods_named <- function(con, history, dict, by, flags) {
   q <- function(x) .disposition_quote(con, x)
-  flags <- q(intersect(.DISPOSITION_PERIOD_FLAGS, source$cols))
-  label <- paste("CASE s160_rank",
-                 paste(sprintf("WHEN %d THEN '%s'", seq_along(.DISPOSITION_PATH_CODES),
-                               names(.DISPOSITION_PATH_CODES)), collapse = " "),
-                 "END AS label")
+  flags <- q(flags)
+  label <- paste(.disposition_rank_name_sql("s160_rank"), "AS label")
+  prev <- paste(.disposition_rank_name_sql("s160_prev"), "AS prev_label")
   paste0(
     "SELECT ", paste(c("s160_c.phone", sprintf("s160_d.s160_k%d AS %s", seq_along(by), q(by)),
                        "s160_c.s160_p AS period_index", "s160_c.period_start", "first_date",
-                       "last_date", "n_sent", label, flags), collapse = ", "),
-    " FROM (", cells, ") AS s160_c JOIN (", dict, ") AS s160_d USING (s160_p)")
+                       "last_date", "n_sent", label, flags, "prior_periods", "prior_completes",
+                       "prior_replies", "prior_refusals", prev, "periods_since_last",
+                       "days_since_last"), collapse = ", "),
+    " FROM (", history, ") AS s160_c JOIN (", dict, ") AS s160_d USING (s160_p)")
 }
 
 #' One row per number and period sent
@@ -108,7 +141,10 @@
 #'   that fraction of phones, with all of their periods.
 #' @return A lazy \pkg{dbplyr} table: \code{phone}, the \code{by} column(s),
 #'   \code{period_index}, \code{period_start}, \code{first_date},
-#'   \code{last_date}, \code{n_sent}, \code{label} and the stored flags.
+#'   \code{last_date}, \code{n_sent}, \code{label}, the stored flags, and the
+#'   history: \code{prior_periods}, \code{prior_completes}, \code{prior_replies},
+#'   \code{prior_refusals}, \code{prev_label}, \code{periods_since_last},
+#'   \code{days_since_last}.
 #' @export
 disposition_periods <- function(dataset, by = "campaign_id", labels = NULL,
                                 period = c("group", "week", "month"), opt_outs = NULL,
@@ -137,10 +173,11 @@ disposition_periods <- function(dataset, by = "campaign_id", labels = NULL,
                                 .disposition_label_sql(con, source, terminal, codes), pre = scope)
   # The dictionary reads every scoped number, so the label letter is not needed.
   base_all <- .disposition_base_sql(con, source, NULL, NULL, "'N'", pre = scope)
+  flags <- intersect(.DISPOSITION_PERIOD_FLAGS, source$cols)
   dict <- .disposition_periods_dict(con, .disposition_recontact_labeled(con, labels, base_all, by),
                                     by)
-  rows <- .disposition_periods_rows(con, source, .disposition_recontact_labeled(con, labels, base, by),
-                                    dict, by)
-  cells <- .disposition_periods_cells(con, source, rows)
-  dplyr::tbl(con, dbplyr::sql(.disposition_periods_named(con, source, cells, dict, by)))
+  rows <- .disposition_periods_rows(con, .disposition_recontact_labeled(con, labels, base, by),
+                                    dict, by, flags)
+  history <- .disposition_periods_history(.disposition_periods_cells(con, rows, flags))
+  dplyr::tbl(con, dbplyr::sql(.disposition_periods_named(con, history, dict, by, flags)))
 }

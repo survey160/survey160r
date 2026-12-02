@@ -15,6 +15,9 @@ periods_labels <- function() {
   data.frame(campaign_id = 1:4, project = c("a1", "a2", "b", "b"), stringsAsFactors = FALSE)
 }
 
+periods_history_names <- c("prior_periods", "prior_completes", "prior_replies", "prior_refusals",
+                           "prev_label", "periods_since_last", "days_since_last")
+
 test_that("by campaign: one row per stored row, with the period columns and the label", {
   skip_if_no_sequence()
   p <- write_sequence_parquet()
@@ -23,7 +26,8 @@ test_that("by campaign: one row per stored row, with the period columns and the 
   s <- s[order(s$phone, s$campaign_id), ]
   expect_identical(names(d)[1:8], c("phone", "campaign_id", "period_index", "period_start",
                                     "first_date", "last_date", "n_sent", "label"))
-  expect_identical(names(d)[-(1:8)], .DISPOSITION_PERIOD_FLAGS)
+  expect_identical(names(d)[9:15], .DISPOSITION_PERIOD_FLAGS)
+  expect_identical(names(d)[-(1:15)], periods_history_names)
   expect_identical(nrow(d), 13L)
   expect_identical(d$phone, s$phone)
   expect_identical(d$label, s$label)
@@ -98,7 +102,8 @@ test_that("only the flags the dataset stores are returned", {
                                       "error"))]
   p <- write_sequence_parquet(rows)
   d <- collect_periods(disposition_periods(p), c("phone", "campaign_id"))
-  expect_identical(names(d)[-(1:8)], c("engaged", "opted_in", "completed"))
+  expect_identical(names(d)[9:11], c("engaged", "opted_in", "completed"))
+  expect_identical(names(d)[-(1:11)], periods_history_names)
   s <- as.data.frame(dplyr::collect(disposition_steps(p, columns = NULL)))
   s <- s[order(s$phone, s$campaign_id), ]
   expect_identical(d$label, s$label)
@@ -148,7 +153,8 @@ test_that("the arguments are validated", {
   expect_error(disposition_periods(p, by = "nope"),
                "neither the dataset nor `labels` has: nope", class = "s160_error")
   expect_error(disposition_periods(p, by = "phone"), "cannot use phone", class = "s160_error")
-  expect_error(disposition_periods(p, by = "label"), "label", class = "s160_error")
+  expect_error(disposition_periods(p, by = "label"),
+               "neither the dataset nor `labels` has: label", class = "s160_error")
   expect_error(disposition_periods(p, by = "label",
                                    labels = data.frame(campaign_id = 1:4, label = "a")),
                "named like a stored or generated column: label", class = "s160_error")
@@ -167,6 +173,59 @@ test_that("the arguments are validated", {
                "`undeliverable_codes` must be", class = "s160_error")
   expect_error(disposition_periods(sequence_records()),
                "must be the disposition Parquet path", class = "s160_error")
+})
+
+test_that("by campaign, the history agrees with disposition_steps()", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  d <- collect_periods(disposition_periods(p), c("phone", "campaign_id"))
+  s <- as.data.frame(dplyr::collect(disposition_steps(p, columns = c("neighbors", "history"))))
+  s <- s[order(s$phone, s$campaign_id), ]
+  expect_identical(d$prior_periods, s$step - 1L)
+  expect_identical(d$prior_completes, s$prior_completes)
+  expect_identical(d$prior_replies, s$prior_replies)
+  expect_identical(d$prev_label, s$prev_label)
+  r <- d[d$phone == "2015550105", ]
+  expect_identical(r$prior_refusals, c(0L, 1L))
+  expect_identical(r$periods_since_last, c(NA, 1L))
+  expect_identical(as.integer(r$days_since_last), c(NA, 31L))
+})
+
+test_that("with labels, earlier contact agrees with disposition_recontact()", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  d <- collect_periods(disposition_periods(p, "project", labels = periods_labels()),
+                       c("phone", "project"))
+  r <- collect_periods(disposition_recontact(p, "project", labels = periods_labels(),
+                                             grain = "phone"), c("phone", "project"))
+  expect_identical(d$prior_periods > 0L, r$contacted_before)
+  expect_identical(d$n_sent, r$n_sent)
+  expect_equal(d$first_date, r$first_date)
+  expect_equal(d$last_date, r$last_date)
+})
+
+test_that("history follows period_index when periods overlap in time", {
+  skip_if_no_sequence()
+  rows <- rbind(.sequence_row("2015550201", 1L, "2026-01-01"),
+                .sequence_row("2015550201", 2L, "2026-01-05"),
+                .sequence_row("2015550202", 1L, "2026-01-10", engaged = 1L),
+                .sequence_row("2015550202", 2L, "2026-01-05"))
+  d <- collect_periods(disposition_periods(write_sequence_parquet(rows)),
+                       c("phone", "campaign_id"))
+  late <- d[d$phone == "2015550202" & d$campaign_id == 2L, ]
+  expect_identical(late$prior_periods, 1L)          # disposition_steps() calls this step 1
+  expect_identical(late$prev_label, "engaged")
+  expect_identical(as.integer(late$days_since_last), -5L)
+})
+
+test_that("without the optional flags, prior_refusals is 0 on every row", {
+  skip_if_no_sequence()
+  rows <- sequence_records()
+  rows <- rows[setdiff(names(rows), c("web_complete", "refused", "ineligible", "terminated",
+                                      "error"))]
+  d <- collect_periods(disposition_periods(write_sequence_parquet(rows)),
+                       c("phone", "campaign_id"))
+  expect_identical(d$prior_refusals, rep(0L, nrow(d)))
 })
 
 test_that("disposition_recontact() still accepts a `labels` column named `label`", {

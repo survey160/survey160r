@@ -73,7 +73,10 @@ every no-reply row \code{non_response}, as the summary does.}
 \value{
 A lazy \pkg{dbplyr} table: \code{phone}, the \code{by} column(s),
   \code{period_index}, \code{period_start}, \code{first_date},
-  \code{last_date}, \code{n_sent}, \code{label} and the stored flags.
+  \code{last_date}, \code{n_sent}, \code{label}, the stored flags, and the
+  history: \code{prior_periods}, \code{prior_completes}, \code{prior_replies},
+  \code{prior_refusals}, \code{prev_label}, \code{periods_since_last},
+  \code{days_since_last}.
 }
 \description{
 Groups a number's campaigns into periods and returns one row per number and
