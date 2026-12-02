@@ -216,6 +216,13 @@ test_that("numeric `labels` ids join a text id as R spells it, a zero and an id 
     expect_identical(d$campaigns, c(1L, 1L, 2L))
     expect_identical(d$n_contacted_before, c(0L, 4L, 3L))
   }
+  # two ids R spells alike ("1e+16") do not both take that stored id's sends
+  labels$campaign_id <- c(0, 1e16, 1e16 + 2, 4e5)
+  rows$campaign_id[rows$campaign_id == "10000000000000000"] <- "1e+16"
+  d <- collect_recontact(disposition_recontact(write_sequence_parquet(rows), "project",
+                                               labels = labels), "project")
+  expect_identical(sum(d$n_sent), nrow(rows))
+  expect_identical(d$project, c("a1", "b", NA))
   # a classed double keeps its own text
   expect_identical(.disposition_id_text(as.Date("2026-01-01")), "2026-01-01")
 })
