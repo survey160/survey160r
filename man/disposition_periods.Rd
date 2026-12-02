@@ -149,9 +149,10 @@ such rows form one period with a missing \code{period_start} and
 
 A number's history follows \code{period_index}, not the number's own dates.
 \code{\link{disposition_steps}} instead orders each number's campaigns by
-that number's own \code{disposition_date}. The two agree unless periods
-overlap in time: when two campaigns send over the same days, a number sent
-the later-starting one first has a different history in the two readers.
+that number's own \code{disposition_date}. The two agree when each period
+is one campaign, the periods do not overlap in time and the rows are dated:
+when two campaigns send over the same days, for example, a number sent the
+later-starting one first has a different history in the two readers.
 
 \strong{Rows and columns.} One row per number and period with at least one
 stored row (a stored row is a send). \code{label} uses the names and the
@@ -168,7 +169,9 @@ same number, in \code{period_index} order; the Value section lists each.
 \strong{Opt-outs.} With \code{opt_outs}, the number's opt-out date is
 attributed to at most one of its periods. The date is \code{date_added}
 reduced to its calendar date in UTC; a date stored as text is read as
-\code{YYYY-MM-DD}. A number listed twice keeps its earliest date, and phones
+\code{YYYY-MM-DD}, and another type is an error. An entry whose date cannot
+be read is dropped, and a list in which no date can be read is an error.
+A number listed twice keeps its earliest date, and phones
 are normalized as in the dataset. A period matches when the date lies
 between \code{first_date - opt_out_window[1]} and
 \code{last_date + opt_out_window[2]} days; when several periods of a number
@@ -227,7 +230,8 @@ periods |>
 labels <- data.frame(campaign_id = c(101, 102, 103),
                      wave = c("wave 1", "wave 2", "wave 2"))
 disposition_periods(dataset, by = "wave", labels = labels, period = "group",
-                    opt_outs = opt_out_pull(), opt_out_window = c(0, 14)) |>
+                    opt_outs = opt_out_pull(), opt_out_window = c(0, 14),
+                    campaign_ids = labels$campaign_id) |>
   count(wave, opted_out) |>
   collect()
 

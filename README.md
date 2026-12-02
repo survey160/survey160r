@@ -149,7 +149,8 @@ dataset <- disposition_pull()
 labels <- data.frame(campaign_id = c(101, 102, 103),
                      wave = c("wave 1", "wave 2", "wave 2"))
 periods <- disposition_periods(dataset, by = "wave", labels = labels, period = "group",
-                               opt_outs = opt_out_pull(), opt_out_window = c(0, 14))
+                               opt_outs = opt_out_pull(), opt_out_window = c(0, 14),
+                               campaign_ids = labels$campaign_id)
 
 # Among numbers with no earlier complete, the outcome by earlier periods sent
 periods |>
@@ -158,7 +159,7 @@ periods |>
   collect()
 ```
 
-Pass `period = "week"` or `"month"` for calendar periods. The history columns (`prior_periods`, `prior_completes`, `prev_label`, `periods_since_last`, ...) follow `period_index`, which differs from `disposition_steps()` only when periods overlap in time. `opted_out` marks the one period of a number whose dates, widened by `opt_out_window`, hold its opt-out date. It needs `duckdb`, `DBI` and `dbplyr` and returns a lazy table, like the sequence readers. Details are in `?disposition_periods`.
+Pass `period = "week"` or `"month"` for calendar periods. The history columns (`prior_periods`, `prior_completes`, `prev_label`, `periods_since_last`, ...) follow `period_index`; they agree with `disposition_steps()` when each period is one campaign, the periods do not overlap in time and the rows are dated. `opted_out` marks the one period of a number whose dates, widened by `opt_out_window`, hold its opt-out date. It needs `duckdb`, `DBI` and `dbplyr` and returns a lazy table, like the sequence readers. Details are in `?disposition_periods`.
 
 ## Completion estimates
 

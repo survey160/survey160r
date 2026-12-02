@@ -352,6 +352,8 @@ test_that("a Parquet list, a timestamp, a text date and a numeric phone give the
   expect_identical(from_path, by_date)
   expect_identical(read(stamp), by_date)
   expect_identical(read(data.frame(phone = 2015550101, date_added = "2026-02-10")), by_date)
+  expect_identical(read(data.frame(phone = "2015550101", date_added = factor("2026-02-10"))),
+                   by_date)
   expect_s3_class(by_date$opt_out_date, "Date")
   expect_type(by_date$opted_out, "logical")
 })
@@ -446,4 +448,105 @@ test_that("the opt-out arguments are validated", {
                "`opt_out_window` applies only with `opt_outs`.*c\\(0, 7\\)", class = "s160_error")
   # the default, written as integers, is the default
   expect_false("opted_out" %in% names(dplyr::collect(disposition_periods(p, opt_out_window = c(0L, 14L)))))
+})
+
+test_that("a stored period_start column does not change the result", {
+  skip_if_no_sequence()
+  rows <- sequence_records()
+  rows$period_start <- as.Date("2000-01-01")
+  stored <- write_sequence_parquet(rows)
+  plain <- write_sequence_parquet()
+  read <- function(p, period, keys) collect_periods(disposition_periods(p, period = period), keys)
+  expect_identical(read(stored, "week", c("phone", "period_index")),
+                   read(plain, "week", c("phone", "period_index")))
+  expect_identical(read(stored, "group", c("phone", "campaign_id")),
+                   read(plain, "group", c("phone", "campaign_id")))
+})
+
+test_that("a group period whose rows all lack a date has no start and sorts first", {
+  skip_if_no_sequence()
+  rows <- rbind(sequence_records(), .sequence_row("2015550104", 5L, NA))
+  d <- collect_periods(disposition_periods(write_sequence_parquet(rows)),
+                       c("phone", "campaign_id"))
+  five <- d[d$campaign_id == 5L, ]
+  expect_identical(five$period_index, 1L)
+  expect_true(is.na(five$period_start))
+  dated <- d[d$campaign_id != 5L, ]
+  expect_identical(dated$period_index, dated$campaign_id + 1L)
+})
+
+test_that("`by` on two columns: one period per combination", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  labels <- data.frame(campaign_id = 1:4, project = c("a", "b", "a", "b"),
+                       wave = c("1", "1", "2", "2"))
+  d <- collect_periods(disposition_periods(p, c("project", "wave"), labels = labels),
+                       c("phone", "period_index"))
+  by_campaign <- collect_periods(disposition_periods(p), c("phone", "period_index"))
+  expect_identical(names(d)[1:4], c("phone", "project", "wave", "period_index"))
+  campaign <- by_campaign$campaign_id
+  expect_identical(d$project, labels$project[campaign])
+  expect_identical(d$wave, labels$wave[campaign])
+  expect_identical(d[-(2:3)], by_campaign[-2])
+})
+
+test_that("an opt-out exactly on a window edge matches, one day past it does not", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  marked <- function(phone, date, window = c(0, 14)) {
+    d <- collect_periods(disposition_periods(p, opt_outs = data.frame(phone = phone,
+                                                                      date_added = as.Date(date)),
+                                             opt_out_window = window),
+                         c("phone", "campaign_id"))
+    d$campaign_id[d$phone == phone & d$opted_out]
+  }
+  expect_identical(marked("2015550101", "2026-02-01", c(0, 0)), 2L)       # the send day
+  expect_identical(marked("2015550105", "2026-02-15"), 2L)                # last_date + 14
+  expect_identical(marked("2015550105", "2026-02-16"), integer(0))        # last_date + 15
+  expect_identical(marked("2015550101", "2026-02-08", c(21, 0)), 3L)      # first_date - 21
+  expect_identical(marked("2015550101", "2026-02-07", c(21, 0)), integer(0))
+})
+
+test_that("a date_added that is not a date, a timestamp or text is rejected", {
+  skip_if_no_sequence()
+  expect_error(disposition_periods(write_sequence_parquet(),
+                                   opt_outs = data.frame(phone = "2015550101",
+                                                         date_added = 20260210)),
+               "`date_added` must be a date, a timestamp or text.*DOUBLE", class = "s160_error")
+})
+
+test_that("a list whose dates cannot be read is an error; one unreadable entry is dropped", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  expect_error(disposition_periods(p, opt_outs = data.frame(phone = c("2015550101", "2015550105"),
+                                                            date_added = c("02/10/2026", "x"))),
+               "2 entries .*none can be read as a date.*YYYY-MM-DD", class = "s160_error")
+  expect_error(disposition_periods(p, opt_outs = data.frame(phone = "2015550101",
+                                                            date_added = c("02/10/2026", NA))),
+               "has 1 entry with a `date_added`", class = "s160_error")
+  read <- function(opt_outs) {
+    collect_periods(disposition_periods(p, opt_outs = opt_outs), c("phone", "campaign_id"))
+  }
+  mixed <- read(data.frame(phone = c("2015550101", "2015550105"),
+                           date_added = c("2026-02-10", "02/01/2026")))
+  expect_identical(mixed, read(data.frame(phone = "2015550101", date_added = "2026-02-10")))
+  expect_identical(sum(mixed$opted_out), 1L)
+  plain <- collect_periods(disposition_periods(p), c("phone", "campaign_id"))
+  for (opt_outs in list(data.frame(phone = character(0), date_added = character(0)),
+                        data.frame(phone = "2015550101", date_added = as.Date(NA)),
+                        data.frame(phone = "2015550101", date_added = NA_character_))) {
+    d <- read(opt_outs)
+    expect_identical(d$opted_out, rep(FALSE, nrow(plain)))
+    expect_true(all(is.na(d$opt_out_date)))
+  }
+})
+
+test_that("a directory is not an opt-out list", {
+  skip_if_no_sequence()
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  nanoparquet::write_parquet(periods_opt_outs(), file.path(dir, "o.parquet"))
+  expect_error(disposition_periods(write_sequence_parquet(), opt_outs = dir),
+               "`opt_outs` is a directory", class = "s160_error")
 })

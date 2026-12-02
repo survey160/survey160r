@@ -61,13 +61,16 @@
 # The calendar path of `rows`: the stored rows of `base` with the index (`s160_p`) and
 # start of the week or month of their date. The index counts the units from the
 # earliest one in `base_all` (the scope without the phone filters), empty units
-# included; a row with no date is index 0 with no start.
-.disposition_periods_calendar <- function(base, base_all, unit) {
+# included; a row with no date is index 0 with no start. The columns are named, as in
+# .disposition_periods_rows(): a stored `period_start` would shadow the unit's.
+.disposition_periods_calendar <- function(con, base, base_all, unit, flags) {
   start <- sprintf("CAST(date_trunc('%s', disposition_date) AS DATE)", unit)
+  cols <- paste(c("phone", "disposition_date", "s160_code", .disposition_quote(con, flags)),
+                collapse = ", ")
   paste0(
-    "SELECT *, CAST(CASE WHEN period_start IS NULL THEN 0 ELSE date_diff('", unit,
-    "', (SELECT min(", start, ") FROM (", base_all, ")), period_start) + 1 END AS INTEGER) ",
-    "AS s160_p FROM (SELECT *, ", start, " AS period_start FROM (", base, "))")
+    "SELECT ", cols, ", period_start, CAST(CASE WHEN period_start IS NULL THEN 0 ELSE date_diff('",
+    unit, "', (SELECT min(", start, ") FROM (", base_all, ")), period_start) + 1 END AS INTEGER) ",
+    "AS s160_p FROM (SELECT ", cols, ", ", start, " AS period_start FROM (", base, "))")
 }
 
 # One row per (phone, period) of `rows` (see the file header).
@@ -162,8 +165,8 @@
 # A stored date or time column as its calendar date in UTC, without the `icu`
 # extension (fetched at run time, so it can be missing offline): a timestamp
 # goes through its epoch count, floored to whole days (epoch() and a cast of a
-# TIMESTAMP WITH TIME ZONE need icu; epoch_us() / epoch_ns() do not). Text and
-# other types are read as "YYYY-MM-DD"; what does not parse is NULL.
+# TIMESTAMP WITH TIME ZONE need icu; epoch_us() / epoch_ns() do not). Text (or
+# an enum) is read as "YYYY-MM-DD"; what does not parse is NULL.
 .disposition_utc_date_sql <- function(col, type) {
   if (identical(type, "DATE")) return(col)
   if (!startsWith(type, "TIMESTAMP")) return(sprintf("TRY_CAST(CAST(%s AS VARCHAR) AS DATE)", col))
@@ -174,6 +177,27 @@
   # that is not at midnight.
   sprintf(paste0("DATE '1970-01-01' + CAST(%1$s // %2$s - CASE WHEN %1$s %% %2$s < 0 ",
                  "THEN 1 ELSE 0 END AS INTEGER)"), v, day)
+}
+
+# The SQL of the opt-out list's `date_added` (stored as `type` in `src`) as a
+# date. A type other than a date, a timestamp or text fails, and so does a list
+# whose dates are all unreadable: one entry that cannot be read is dropped, but
+# a list none of whose dates can be read would silently give no opt-outs.
+.disposition_opt_date_sql <- function(con, src, type, fn) {
+  if (!(type %in% c("DATE", "VARCHAR") || startsWith(type, "TIMESTAMP") ||
+          startsWith(type, "ENUM("))) {
+    stop_s160(sprintf(paste0("`opt_outs` column `date_added` must be a date, a timestamp or text ",
+                             "(YYYY-MM-DD), not %s."), type), fn = fn)
+  }
+  date_sql <- .disposition_utc_date_sql("date_added", type)
+  n <- DBI::dbGetQuery(con, paste0(
+    "SELECT count(date_added) AS dated, count(", date_sql, ") AS readable FROM ", src))
+  if (n$dated > 0 && n$readable == 0) {
+    stop_s160(sprintf(paste0("`opt_outs` has %.0f %s with a `date_added` and none can be read ",
+                             "as a date; text must be YYYY-MM-DD."),
+                      n$dated, if (n$dated == 1) "entry" else "entries"), fn = fn)
+  }
+  date_sql
 }
 
 # The opt-out list (a Parquet path or a data frame with `phone` and
@@ -201,6 +225,11 @@
                                        "the list and returns its path."), opt_outs),
                         .path_hint(opt_outs)), collapse = " "), fn = fn)
     }
+    if (dir.exists(opt_outs)) {
+      # DuckDB would read every Parquet file in it
+      stop_s160(sprintf(paste0("`opt_outs` is a directory: %s. Pass the path of one opt-out ",
+                               "Parquet file, as opt_out_pull() returns it."), opt_outs), fn = fn)
+    }
     resolved <- normalizePath(opt_outs, mustWork = TRUE)
     if (grepl("[*?[]", resolved)) {
       stop_s160(sprintf(paste0(
@@ -217,10 +246,11 @@
   schema <- DBI::dbGetQuery(con, paste("DESCRIBE SELECT * FROM", src))
   check_cols(schema$column_name)
   type <- stats::setNames(schema$column_type, schema$column_name)
+  date_sql <- .disposition_opt_date_sql(con, src, type[["date_added"]], fn)
   paste0(
     "SELECT phone, min(opt_out_date) AS opt_out_date FROM (SELECT ",
     .disposition_phone_sql(.disposition_text_sql("phone", type[["phone"]])), " AS phone, ",
-    .disposition_utc_date_sql("date_added", type[["date_added"]]), " AS opt_out_date FROM ",
+    date_sql, " AS opt_out_date FROM ",
     src, ") WHERE phone IS NOT NULL AND opt_out_date IS NOT NULL GROUP BY phone")
 }
 
@@ -282,9 +312,10 @@
 #'
 #' A number's history follows \code{period_index}, not the number's own dates.
 #' \code{\link{disposition_steps}} instead orders each number's campaigns by
-#' that number's own \code{disposition_date}. The two agree unless periods
-#' overlap in time: when two campaigns send over the same days, a number sent
-#' the later-starting one first has a different history in the two readers.
+#' that number's own \code{disposition_date}. The two agree when each period
+#' is one campaign, the periods do not overlap in time and the rows are dated:
+#' when two campaigns send over the same days, for example, a number sent the
+#' later-starting one first has a different history in the two readers.
 #'
 #' \strong{Rows and columns.} One row per number and period with at least one
 #' stored row (a stored row is a send). \code{label} uses the names and the
@@ -301,7 +332,9 @@
 #' \strong{Opt-outs.} With \code{opt_outs}, the number's opt-out date is
 #' attributed to at most one of its periods. The date is \code{date_added}
 #' reduced to its calendar date in UTC; a date stored as text is read as
-#' \code{YYYY-MM-DD}. A number listed twice keeps its earliest date, and phones
+#' \code{YYYY-MM-DD}, and another type is an error. An entry whose date cannot
+#' be read is dropped, and a list in which no date can be read is an error.
+#' A number listed twice keeps its earliest date, and phones
 #' are normalized as in the dataset. A period matches when the date lies
 #' between \code{first_date - opt_out_window[1]} and
 #' \code{last_date + opt_out_window[2]} days; when several periods of a number
@@ -411,7 +444,8 @@
 #' labels <- data.frame(campaign_id = c(101, 102, 103),
 #'                      wave = c("wave 1", "wave 2", "wave 2"))
 #' disposition_periods(dataset, by = "wave", labels = labels, period = "group",
-#'                     opt_outs = opt_out_pull(), opt_out_window = c(0, 14)) |>
+#'                     opt_outs = opt_out_pull(), opt_out_window = c(0, 14),
+#'                     campaign_ids = labels$campaign_id) |>
 #'   count(wave, opted_out) |>
 #'   collect()
 #'
@@ -462,7 +496,7 @@ disposition_periods <- function(dataset, by = "campaign_id", labels = NULL,
     rows <- .disposition_periods_rows(con, .disposition_recontact_labeled(con, labels, base, by),
                                       dict, by, flags)
   } else {
-    rows <- .disposition_periods_calendar(base, base_all, period)
+    rows <- .disposition_periods_calendar(con, base, base_all, period, flags)
   }
   history <- .disposition_periods_history(.disposition_periods_cells(con, rows, flags))
   opted <- !is.null(opt_outs)

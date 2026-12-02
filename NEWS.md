@@ -13,13 +13,16 @@
 * The history columns (`prior_periods`, `prior_completes`, `prior_replies`,
   `prior_refusals`, `prev_label`, `periods_since_last`, `days_since_last`) read
   a number's earlier periods in `period_index` order, which follows the
-  periods' start dates, not the number's own dates: it differs from
-  `disposition_steps()` only when periods overlap in time. Indexes do not
-  change under `phones` or `sample_frac`.
+  periods' start dates, not the number's own dates: they agree with
+  `disposition_steps()` when each period is one campaign, the periods do not
+  overlap in time and the rows are dated. Indexes do not change under
+  `phones` or `sample_frac`.
 * `opt_outs` (a path from `opt_out_pull()` or a data frame) adds
   `opt_out_date` and `opted_out`, true on the number's latest period whose
   dates, widened by `opt_out_window` (default `c(0, 14)` days), hold the
-  opt-out date.
+  opt-out date. A `date_added` that is not a date, a timestamp or
+  `YYYY-MM-DD` text is an error, and so is a list none of whose dates can
+  be read.
 
 ## New: `disposition_recontact()` (0.90.0)
 
