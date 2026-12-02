@@ -242,6 +242,21 @@ test_that("progress = TRUE shows a bar over the days and returns the same paths"
   expect_equal(names(p), c("2026-11-01", "2026-11-02", "2026-11-03"))
 })
 
+test_that("the progress bar is closed when a download fails", {
+  dir <- withr::local_tempdir()
+  testthat::local_mocked_bindings(
+    .live_metrics_today = function() as.Date("2026-11-04"),
+    .gcs_pull_cached = function(...) stop("network down"))
+  out <- withr::local_tempfile()
+  sink(out)
+  err <- tryCatch(live_metrics_pull("2026-11-01", "2026-11-02", dest = dir, progress = TRUE),
+                  error = identity)
+  sink()
+  expect_match(conditionMessage(err), "network down")
+  # close() ends the bar's line; without it the output stops at "0%"
+  expect_match(readChar(out, file.size(out)), "\n$")
+})
+
 test_that("a day cached while it was still open is fetched again, not kept as final", {
   dir <- withr::local_tempdir()
   cache <- file.path(dir, "s160_analytics_prod.live_metrics")
