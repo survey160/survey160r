@@ -20,11 +20,12 @@ recontact_labels <- function() {
 test_that("by campaign: numbers, sends and the numbers an earlier campaign contacted", {
   skip_if_no_sequence()
   d <- collect_recontact(disposition_recontact(write_sequence_parquet()), "campaign_id")
-  expect_named(d, c("campaign_id", "first_date", "last_date", "n_sent", "n_phones",
+  expect_named(d, c("campaign_id", "first_date", "last_date", "campaigns", "n_sent", "n_phones",
                     "n_contacted_before", "contacted_before_rate"))
   expect_identical(d$campaign_id, 1:4)
   expect_equal(d$first_date, as.Date(c("2026-01-01", "2026-01-15", "2026-02-01", "2026-03-01")))
   expect_equal(d$last_date, as.Date(c("2026-02-01", "2026-02-01", "2026-03-01", "2026-03-01")))
+  expect_identical(d$campaigns, rep(1L, 4L))
   expect_identical(d$n_sent, c(5L, 4L, 3L, 1L))
   expect_identical(d$n_phones, c(5L, 4L, 3L, 1L))
   expect_identical(d$n_contacted_before, c(0L, 4L, 3L, 1L))
@@ -47,10 +48,11 @@ test_that("labels group campaigns; `within` counts earlier groups with the same 
   p <- write_sequence_parquet()
   d <- collect_recontact(disposition_recontact(p, "project", within = "client",
                                                labels = recontact_labels()), "project")
-  expect_named(d, c("project", "first_date", "last_date", "n_sent", "n_phones",
+  expect_named(d, c("project", "first_date", "last_date", "campaigns", "n_sent", "n_phones",
                     "n_contacted_before", "n_before_same_client", "contacted_before_rate"))
   expect_identical(d$project, c("a1", "a2", "b"))
   # project b: phone 0102 has campaigns 3 and 4 -- two sends, one number
+  expect_identical(d$campaigns, c(1L, 1L, 2L))
   expect_identical(d$n_sent, c(5L, 4L, 4L))
   expect_identical(d$n_phones, c(5L, 4L, 3L))
   expect_identical(d$n_contacted_before, c(0L, 4L, 3L))
@@ -90,6 +92,7 @@ test_that("a missing label is one group; a missing `within` value never matches"
                          "project")
   # campaigns 2 and 4 have no row in `labels`: they form the NA group
   expect_identical(d$project, c("a", "c", NA))
+  expect_identical(d$campaigns, c(1L, 1L, 2L))
   expect_identical(d$n_sent, c(5L, 3L, 5L))
   expect_identical(d$n_phones, c(5L, 3L, 4L))
   expect_identical(d$n_contacted_before, c(0L, 3L, 4L))
@@ -107,7 +110,7 @@ test_that("stored columns work for `by` and `within`, and several `within` colum
     disposition_recontact(p, c("tracker_client", "tracker_project"),
                           within = c("tracker_client", "series"), labels = labels),
     "tracker_project")
-  expect_named(d, c("tracker_client", "tracker_project", "first_date", "last_date", "n_sent",
+  expect_named(d, c("tracker_client", "tracker_project", "first_date", "last_date", "campaigns", "n_sent",
                     "n_phones", "n_contacted_before", "n_before_same_tracker_client",
                     "n_before_same_series", "contacted_before_rate"))
   expect_identical(d$tracker_client, c("A", "A", "B", "B"))
@@ -191,7 +194,7 @@ test_that("`by` and `within` are validated", {
   # a repeated name counts once, as in disposition_funnel()
   expect_named(dplyr::collect(disposition_recontact(p, by = c("campaign_id", "campaign_id"),
                                                     within = c("survey_mode", "survey_mode"))),
-               c("campaign_id", "first_date", "last_date", "n_sent", "n_phones",
+               c("campaign_id", "first_date", "last_date", "campaigns", "n_sent", "n_phones",
                  "n_contacted_before", "n_before_same_survey_mode", "contacted_before_rate"))
   expect_error(disposition_recontact(p, by = "project"),
                "neither the dataset nor `labels` has: project", class = "s160_error")

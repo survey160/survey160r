@@ -22,7 +22,7 @@
 # Columns disposition_recontact() generates, besides one `before_same_<column>`
 # or `n_before_same_<column>` per `within` column.
 .DISPOSITION_RECONTACT_GENERATED <- c(
-  "phone", "first_date", "last_date", "n_sent", "n_phones", "contacted_before",
+  "phone", "first_date", "last_date", "campaigns", "n_sent", "n_phones", "contacted_before",
   "n_contacted_before", "contacted_before_rate")
 
 # Whether a `by` / `within` / `labels` name is one the result generates, which
@@ -174,15 +174,36 @@
          "FROM (", counted, ")")
 }
 
-# Put the `by` values back in place of the group id, in the output column order.
-.disposition_recontact_named <- function(con, sql, dict, by, lead = NULL) {
+# The distinct campaigns of each group, keyed by its `by` values (`s160_c<j>`).
+# As in disposition_funnel(), a missing campaign id is one more distinct value.
+.disposition_recontact_campaigns <- function(con, labeled, by) {
+  q <- function(x) .disposition_quote(con, x)
+  paste0("SELECT ", paste(sprintf("%s AS s160_c%d", q(by), seq_along(by)), collapse = ", "),
+         ", CAST(count(DISTINCT campaign_id) + CAST(count(*) > count(campaign_id) AS INTEGER) ",
+         "AS INTEGER) AS campaigns FROM (", labeled, ") GROUP BY ",
+         paste(q(by), collapse = ", "))
+}
+
+# Put the `by` values back in place of the group id, in the output column
+# order: `lead`, the `by` columns, then the rest. With `campaigns` (the group
+# grain), the dates and the campaign count follow the `by` columns.
+.disposition_recontact_named <- function(con, sql, dict, by, lead = NULL, campaigns = NULL) {
   q <- function(x) .disposition_quote(con, x)
   # `by` leads the dictionary's keys, so its values are the first ones
-  keys <- sprintf("s160_k%d AS %s", seq_along(by), q(by))
-  paste0("SELECT ", paste(c(lead, q(by)), collapse = ", "),
-         ", s160_t.* EXCLUDE (", paste(c(lead, "s160_g"), collapse = ", "), ") FROM (", sql,
-         ") AS s160_t JOIN (SELECT DISTINCT s160_g, ", paste(keys, collapse = ", "), " FROM (",
-         dict, ")) AS s160_b USING (s160_g)")
+  keys <- sprintf("s160_k%d", seq_along(by))
+  groups <- paste0("(SELECT DISTINCT s160_g, ", paste(keys, collapse = ", "), " FROM (", dict,
+                   ")) AS s160_b USING (s160_g)")
+  placed <- lead
+  if (!is.null(campaigns)) {
+    placed <- c("first_date", "last_date")
+    groups <- paste0(
+      groups, " JOIN (", campaigns, ") AS s160_n ON ",
+      paste(sprintf("%s IS NOT DISTINCT FROM s160_c%d", keys, seq_along(by)), collapse = " AND "))
+  }
+  paste0("SELECT ", paste(c(lead, sprintf("%s AS %s", keys, q(by)), if (!is.null(campaigns)) c(placed, "campaigns")),
+                          collapse = ", "),
+         ", s160_t.* EXCLUDE (", paste(c(placed, "s160_g"), collapse = ", "), ") FROM (", sql,
+         ") AS s160_t JOIN ", groups)
 }
 
 #' Count the numbers a group of campaigns contacted that had been contacted before
@@ -257,7 +278,8 @@
 #'   earlier contact, the overlap of two groups).
 #' @return A lazy \pkg{dbplyr} table. With \code{grain = "group"}, one row per
 #'   group: the \code{by} column(s), \code{first_date}, \code{last_date} (the
-#'   group's earliest and latest \code{disposition_date}), \code{n_sent} (rows,
+#'   group's earliest and latest \code{disposition_date}), \code{campaigns}
+#'   (distinct campaigns, as in \code{\link{disposition_funnel}}), \code{n_sent} (rows,
 #'   one per number and campaign), \code{n_phones} (distinct numbers),
 #'   \code{n_contacted_before}, one \code{n_before_same_<column>} per
 #'   \code{within} column, and \code{contacted_before_rate}
@@ -317,7 +339,11 @@ disposition_recontact <- function(dataset, by = "campaign_id", within = NULL, la
   labeled <- .disposition_recontact_labeled(con, labels, base, keys)
   dict <- .disposition_recontact_dict(con, labeled, by, within, keys)
   sql <- .disposition_recontact_pairs(con, source, labeled, dict, within, keys)
-  if (grain == "group") sql <- .disposition_recontact_groups(con, sql, within)
-  sql <- .disposition_recontact_named(con, sql, dict, by, lead = if (grain == "phone") "phone")
+  sql <- if (grain == "group") {
+    .disposition_recontact_named(con, .disposition_recontact_groups(con, sql, within), dict, by,
+                                 campaigns = .disposition_recontact_campaigns(con, labeled, by))
+  } else {
+    .disposition_recontact_named(con, sql, dict, by, lead = "phone")
+  }
   dplyr::tbl(con, dbplyr::sql(sql))
 }

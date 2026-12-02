@@ -63,7 +63,8 @@ January 31): only campaigns in range are read, so the history starts at
 \value{
 A lazy \pkg{dbplyr} table. With \code{grain = "group"}, one row per
   group: the \code{by} column(s), \code{first_date}, \code{last_date} (the
-  group's earliest and latest \code{disposition_date}), \code{n_sent} (rows,
+  group's earliest and latest \code{disposition_date}), \code{campaigns}
+  (distinct campaigns, as in \code{\link{disposition_funnel}}), \code{n_sent} (rows,
   one per number and campaign), \code{n_phones} (distinct numbers),
   \code{n_contacted_before}, one \code{n_before_same_<column>} per
   \code{within} column, and \code{contacted_before_rate}
