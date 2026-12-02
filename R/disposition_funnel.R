@@ -191,6 +191,17 @@
   }
 }
 
+# A `by`-style argument: a non-empty character vector of column names, returned
+# without duplicates (`null_ok`: NULL names none).
+.disposition_check_names <- function(x, name, fn, null_ok = FALSE) {
+  if (is.null(x) && null_ok) return(character(0))
+  if (!is.character(x) || length(x) < 1L || anyNA(x) || !all(nzchar(x))) {
+    stop_s160(sprintf("`%s` must be a non-empty character vector of column name(s)%s.",
+                      name, .not_got(x)), fn = fn)
+  }
+  unique(x)
+}
+
 #' Summarize the disposition dataset to funnel counts and rates by dimension
 #'
 #' The disposition dataset is one row per \code{(phone, campaign_id)},
@@ -270,10 +281,7 @@
 disposition_funnel <- function(x, by = "carrier", grain = c("day", "all"),
                                rates = TRUE, percent = FALSE) {
   grain <- match.arg(grain)
-  if (!is.character(by) || length(by) < 1L || anyNA(by) || !all(nzchar(by))) {
-    stop_s160(sprintf("`by` must be a non-empty character vector of column name(s)%s.",
-                      .not_got(by)), fn = "disposition_funnel")
-  }
+  by <- .disposition_check_names(by, "by", "disposition_funnel")
   group_cols <- unique(c(by, if (grain == "day") "disposition_date"))
   need_funnel <- c("sent", "engaged", "opted_in", "completed")
   want_cols <- unique(c(group_cols, "campaign_id", need_funnel,

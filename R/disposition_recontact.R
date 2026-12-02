@@ -19,27 +19,23 @@
 # `within` windows run over the pairs. The dictionary is two more scans of the
 # group columns.
 
-# Columns disposition_recontact() generates; a `by` / `within` / `labels` name
-# equal to one of them (or starting with a `before_same_` prefix) is ambiguous.
+# Columns disposition_recontact() generates, besides one `before_same_<column>`
+# or `n_before_same_<column>` per `within` column.
 .DISPOSITION_RECONTACT_GENERATED <- c(
   "phone", "first_date", "last_date", "n_sent", "n_phones", "contacted_before",
   "n_contacted_before", "contacted_before_rate")
+
+# Whether a `by` / `within` / `labels` name is one the result generates, which
+# would make it ambiguous. DuckDB identifiers are case-insensitive.
+.disposition_recontact_reserved <- function(x) {
+  lower <- tolower(x)
+  lower %in% .DISPOSITION_RECONTACT_GENERATED | grepl("^(n_)?before_same_", lower)
+}
 
 # Quoted identifiers; none for none (dbQuoteIdentifier() rejects an empty vector).
 .disposition_quote <- function(con, x) {
   if (length(x) == 0L) return(character(0))
   as.character(DBI::dbQuoteIdentifier(con, x))
-}
-
-# `by` / `within`: a character vector of distinct column names (within may be
-# NULL).
-.disposition_check_names <- function(x, name, fn, null_ok = FALSE) {
-  if (is.null(x) && null_ok) return(character(0))
-  if (!is.character(x) || length(x) < 1L || anyNA(x) || !all(nzchar(x)) || anyDuplicated(x) > 0L) {
-    stop_s160(sprintf("`%s` must be a character vector of distinct column name(s)%s.",
-                      name, .not_got(x)), fn = fn)
-  }
-  x
 }
 
 # `labels`: NULL, or a data frame with one row per campaign -- a `campaign_id`
@@ -64,9 +60,8 @@
                       paste(cols[lower %in% lower[duplicated(lower)]], collapse = ", ")), fn = fn)
   }
   # `completion_known` is a column of the shared base query (.disposition_base_sql)
-  clash <- cols[lower %in% tolower(c(source$cols, .DISPOSITION_RECONTACT_GENERATED,
-                                     "completion_known")) |
-                  startsWith(lower, "s160_") | grepl("^n?_?before_same_", lower)]
+  clash <- cols[lower %in% tolower(c(source$cols, "completion_known")) |
+                  startsWith(lower, "s160_") | .disposition_recontact_reserved(cols)]
   if (length(clash) > 0L) {
     stop_s160(sprintf(paste0(
       "`labels` column(s) named like a stored or generated column: %s. Rename them ",
@@ -88,32 +83,33 @@
 }
 
 # Every `by` / `within` name must be a stored or `labels` column, and none may
-# be `phone` or shadow a generated column.
+# be `phone` or shadow a generated column. Returns the distinct names, `by`
+# first: the order of the dictionary's value columns.
 .disposition_check_group_cols <- function(by, within, source, labels, fn) {
-  wanted <- unique(c(by, within))
-  known <- c(source$cols, labels$cols)
-  unknown <- setdiff(wanted, known)
+  keys <- unique(c(by, within))
+  unknown <- setdiff(keys, c(source$cols, labels$cols))
   if (length(unknown) > 0L) {
     stop_s160(sprintf(paste0(
       "`by` / `within` name column(s) neither the dataset nor `labels` has: %s (the ",
       "dataset has %d: %s)."), paste(unknown, collapse = ", "), length(source$cols),
       .preview_values(source$cols)), fn = fn)
   }
-  bad <- wanted[wanted %in% .DISPOSITION_RECONTACT_GENERATED |
-                  grepl("^n?_?before_same_", tolower(wanted))]
+  bad <- keys[.disposition_recontact_reserved(keys)]
   if (length(bad) > 0L) {
     stop_s160(sprintf(paste0(
       "`by` / `within` cannot use %s: the result has a column of that name (and a ",
       "group is a set of campaigns, so `phone` cannot define one)."),
       paste(bad, collapse = ", ")), fn = fn)
   }
-  invisible(wanted)
+  keys
 }
 
-# The scoped base rows with the `labels` columns joined by campaign id.
-.disposition_recontact_labeled <- function(con, labels, base) {
-  if (is.null(labels)) return(base)
-  name <- .disposition_lazy_register(con, "labels", labels$data)
+# The scoped base rows with the `labels` columns that `by` / `within` name
+# joined by campaign id.
+.disposition_recontact_labeled <- function(con, labels, base, keys) {
+  used <- intersect(labels$cols, keys)
+  if (length(used) == 0L) return(base)
+  name <- .disposition_lazy_register(con, "labels", labels$data[c(used, "s160_id")])
   cast <- if (labels$numeric_id) "DOUBLE" else "VARCHAR"
   sprintf("SELECT * FROM (%s) LEFT JOIN %s ON CAST(campaign_id AS %s) = s160_id",
           base, name, cast)
@@ -123,31 +119,28 @@
 # values, with an integer id for the group (`s160_g`) and one per `within`
 # column (`s160_w<k>`, NULL for a missing value, which never matches). The
 # heavy steps carry these integers instead of the label text. The values
-# themselves are `s160_k<j>` (in `unique(c(by, within))` order), so joining the
-# dictionary never puts a second `campaign_id` next to the one the sequence
-# order reads.
-.disposition_recontact_dict <- function(con, labeled, by, within) {
+# themselves are `s160_k<j>` (in `keys` order), so joining the dictionary never
+# puts a second `campaign_id` next to the one the sequence order reads.
+.disposition_recontact_dict <- function(con, labeled, by, within, keys) {
   q <- function(x) .disposition_quote(con, x)
-  wanted <- unique(c(by, within))
   ids <- c(sprintf("dense_rank() OVER (ORDER BY %s) AS s160_g", paste(q(by), collapse = ", ")),
            sprintf("CASE WHEN %1$s IS NOT NULL THEN dense_rank() OVER (ORDER BY %1$s) END AS s160_w%2$d",
                    q(within), seq_along(within)))
-  keys <- sprintf("%s AS s160_k%d", q(wanted), seq_along(wanted))
-  paste0("SELECT ", paste(c(keys, ids), collapse = ", "), " FROM (SELECT DISTINCT ",
-         paste(q(wanted), collapse = ", "), " FROM (", labeled, "))")
+  values <- sprintf("%s AS s160_k%d", q(keys), seq_along(keys))
+  paste0("SELECT ", paste(c(values, ids), collapse = ", "), " FROM (SELECT DISTINCT ",
+         paste(q(keys), collapse = ", "), " FROM (", labeled, "))")
 }
 
 # One row per (phone, group) with the earlier-contact flags (see the file
 # header): the rows numbered in sequence order, reduced to the phone's first
 # step in each group. A `within` id is the one on that first send.
-.disposition_recontact_pairs <- function(con, source, labeled, dict, by, within) {
+.disposition_recontact_pairs <- function(con, source, labeled, dict, within, keys) {
   q <- function(x) .disposition_quote(con, x)
-  wanted <- unique(c(by, within))
   w_ids <- sprintf("s160_w%d", seq_along(within))
   rows <- paste0(
     "SELECT phone, disposition_date, ", paste(c("s160_g", w_ids), collapse = ", "),
     ", row_number() OVER w AS s160_step FROM (", labeled, ") JOIN (", dict, ") ON ",
-    paste(sprintf("%s IS NOT DISTINCT FROM s160_k%d", q(wanted), seq_along(wanted)),
+    paste(sprintf("%s IS NOT DISTINCT FROM s160_k%d", q(keys), seq_along(keys)),
           collapse = " AND "),
     " ", .disposition_sequence_window(source))
   pairs <- paste0(
@@ -184,7 +177,7 @@
 # Put the `by` values back in place of the group id, in the output column order.
 .disposition_recontact_named <- function(con, sql, dict, by, lead = NULL) {
   q <- function(x) .disposition_quote(con, x)
-  # `by` leads unique(c(by, within)), so its values are the first keys
+  # `by` leads the dictionary's keys, so its values are the first ones
   keys <- sprintf("s160_k%d AS %s", seq_along(by), q(by))
   paste0("SELECT ", paste(c(lead, q(by)), collapse = ", "),
          ", s160_t.* EXCLUDE (", paste(c(lead, "s160_g"), collapse = ", "), ") FROM (", sql,
@@ -256,8 +249,9 @@
 #'   with the same value had contacted (see above).
 #' @param labels Optional data frame with a \code{campaign_id} column, one row
 #'   per campaign, and one or more label columns to use in \code{by} /
-#'   \code{within}. A label column may not share a name with a stored column. A
-#'   campaign with no row gets a missing label.
+#'   \code{within}; the other columns are not read. A label column may not
+#'   share a name with a stored column. A campaign with no row gets a missing
+#'   label.
 #' @param grain \code{"group"} (default): one row per group. \code{"phone"}:
 #'   one row per number and group, to count something else (the days since the
 #'   earlier contact, the overlap of two groups).
@@ -316,18 +310,14 @@ disposition_recontact <- function(dataset, by = "campaign_id", within = NULL, la
   con <- .disposition_lazy_con()
   source <- .disposition_lazy_source(con, dataset, fn)
   labels <- .disposition_check_labels(labels, source, fn)
-  .disposition_check_group_cols(by, within, source, labels, fn)
+  keys <- .disposition_check_group_cols(by, within, source, labels, fn)
   scope <- .disposition_scope_filters(con, source, campaign_ids, date_from, date_to, fn)
   # The label letter is not used here: a constant keeps the shared base query.
   base <- .disposition_base_sql(con, source, phones, sample_frac, "'N'", pre = scope)
-  labeled <- .disposition_recontact_labeled(con, labels, base)
-  dict <- .disposition_recontact_dict(con, labeled, by, within)
-  sql <- .disposition_recontact_pairs(con, source, labeled, dict, by, within)
-  lead <- "phone"
-  if (grain == "group") {
-    sql <- .disposition_recontact_groups(con, sql, within)
-    lead <- NULL
-  }
-  sql <- .disposition_recontact_named(con, sql, dict, by, lead = lead)
+  labeled <- .disposition_recontact_labeled(con, labels, base, keys)
+  dict <- .disposition_recontact_dict(con, labeled, by, within, keys)
+  sql <- .disposition_recontact_pairs(con, source, labeled, dict, within, keys)
+  if (grain == "group") sql <- .disposition_recontact_groups(con, sql, within)
+  sql <- .disposition_recontact_named(con, sql, dict, by, lead = if (grain == "phone") "phone")
   dplyr::tbl(con, dbplyr::sql(sql))
 }

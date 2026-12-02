@@ -31,8 +31,9 @@ with the same value had contacted (see above).}
 
 \item{labels}{Optional data frame with a \code{campaign_id} column, one row
 per campaign, and one or more label columns to use in \code{by} /
-\code{within}. A label column may not share a name with a stored column. A
-campaign with no row gets a missing label.}
+\code{within}; the other columns are not read. A label column may not
+share a name with a stored column. A campaign with no row gets a missing
+label.}
 
 \item{grain}{\code{"group"} (default): one row per group. \code{"phone"}:
 one row per number and group, to count something else (the days since the

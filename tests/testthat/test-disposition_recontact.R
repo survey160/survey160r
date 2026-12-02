@@ -157,6 +157,19 @@ test_that("the scope filters decide which campaigns exist", {
   expect_identical(nrow(dplyr::collect(disposition_recontact(p, phones = character(0)))), 0L)
 })
 
+test_that("a `labels` column that `by` / `within` do not name is not read", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  labels <- recontact_labels()
+  expected <- collect_recontact(disposition_recontact(p, "project", labels = labels), "project")
+  labels$notes <- I(replicate(4L, list(1:2), simplify = FALSE))
+  expect_identical(collect_recontact(disposition_recontact(p, "project", labels = labels),
+                                     "project"), expected)
+  # no label column named: the stored columns alone
+  expect_identical(collect_recontact(disposition_recontact(p, labels = labels), "campaign_id"),
+                   collect_recontact(disposition_recontact(p), "campaign_id"))
+})
+
 test_that("text campaign ids join `labels` as text", {
   skip_if_no_sequence()
   rows <- sequence_records()
@@ -172,11 +185,14 @@ test_that("`by` and `within` are validated", {
   skip_if_no_sequence()
   p <- write_sequence_parquet()
   expect_error(disposition_recontact(p, by = character(0)),
-               "`by` must be a character vector of distinct column name", class = "s160_error")
-  expect_error(disposition_recontact(p, by = c("campaign_id", "campaign_id")),
-               "`by` must be a character vector of distinct", class = "s160_error")
+               "`by` must be a non-empty character vector of column name", class = "s160_error")
   expect_error(disposition_recontact(p, within = 1L),
-               "`within` must be a character vector of distinct", class = "s160_error")
+               "`within` must be a non-empty character vector", class = "s160_error")
+  # a repeated name counts once, as in disposition_funnel()
+  expect_named(dplyr::collect(disposition_recontact(p, by = c("campaign_id", "campaign_id"),
+                                                    within = c("survey_mode", "survey_mode"))),
+               c("campaign_id", "first_date", "last_date", "n_sent", "n_phones",
+                 "n_contacted_before", "n_before_same_survey_mode", "contacted_before_rate"))
   expect_error(disposition_recontact(p, by = "project"),
                "neither the dataset nor `labels` has: project", class = "s160_error")
   expect_error(disposition_recontact(p, by = "phone"),
@@ -185,6 +201,10 @@ test_that("`by` and `within` are validated", {
   rows$before_same_survey_mode <- 1L
   expect_error(disposition_recontact(write_sequence_parquet(rows), by = "before_same_survey_mode"),
                "cannot use before_same_survey_mode", class = "s160_error")
+  # a stored name that differs from a generated one only by case
+  rows$N_Phones <- 1L
+  expect_error(disposition_recontact(write_sequence_parquet(rows), by = "N_Phones"),
+               "cannot use N_Phones", class = "s160_error")
   expect_error(disposition_recontact(p, grain = "campaign"), "should be one of")
   expect_error(disposition_recontact(sequence_records()),
                "must be the disposition Parquet path", class = "s160_error")
