@@ -12,9 +12,9 @@ campaign_metrics_summary(x, by = "campaign_id", rates = TRUE, percent = FALSE)
 
 \item{by}{Character vector of grouping columns, from the cell dimensions
 (\code{campaign_id} (default), \code{registration_id}, \code{brand},
-\code{client}, \code{fielding_location}, \code{mode}), or any other
-stored column (\code{tracker_topic}, ...) except the latency ones
-(\code{segment}, \code{threshold_min}, ...). The stored names the
+\code{client}, \code{fielding_location}, \code{mode}), or another
+campaign-level column (\code{tracker_topic}, \code{project_id},
+\code{survey_mode}). The stored names the
 disposition readers use (\code{tracker_client}, ...) work too, and the
 result's column keeps the name you passed.}
 

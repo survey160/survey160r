@@ -120,7 +120,12 @@ test_that("`by` refuses the latency columns, which repeat the sends (codex-revie
   d <- raw_metrics()
   d$threshold_min <- d$threshold
   expect_error(campaign_metrics_summary(d, by = "threshold_min"),
-               "cannot name threshold_min.*campaign_metrics_latency", class = "s160_error")
+               "not threshold_min", class = "s160_error")
+  # codex-review F8: a terminal count differs between the latency rows too
+  d$n_ineligible <- c(1, 0, 0, 0)
+  expect_error(campaign_metrics_summary(d, by = "n_ineligible"), "not n_ineligible",
+               class = "s160_error")
+  expect_identical(nrow(campaign_metrics_summary(d, by = "tracker_mode")), 2L)
 })
 
 test_that("a Parquet holding only the short name answers its tracker_* alias (codex-review F7)", {

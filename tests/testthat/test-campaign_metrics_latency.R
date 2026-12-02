@@ -69,8 +69,11 @@ test_that("rejects missing columns and bad filters", {
                "`segment_index` must be a numeric vector", class = "s160_error")
   expect_error(campaign_metrics_latency(latency_cells(), threshold_min = NA_real_),
                "`threshold_min` must be a numeric vector", class = "s160_error")
-  expect_error(campaign_metrics_latency(latency_cells(), by = "carrier"),
-               "not in `x`: carrier", class = "s160_error")
+  expect_error(campaign_metrics_latency(latency_cells(), by = "tracker_carrier"),
+               "not in `x`: tracker_carrier", class = "s160_error")
+  d <- latency_cells()
+  d$carrier <- "x"
+  expect_error(campaign_metrics_latency(d, by = "carrier"), "not carrier", class = "s160_error")
 })
 
 test_that("by hour_local uses the hour cells, not the day totals", {
@@ -120,7 +123,10 @@ test_that("by segment keeps the label as its key; segment_index and threshold_mi
   both <- campaign_metrics_latency(latency_cells(), by = c("campaign_id", "segment"))
   expect_identical(both$segment, c("intro to q1", "q1 to q2", "intro to q2"))
   expect_error(campaign_metrics_latency(latency_cells(), by = "threshold_min"),
-               "always grouped by it", class = "s160_error")
+               "only cell dimensions.*not threshold_min", class = "s160_error")
+  # codex-review F9: a summed column cannot be a key
+  expect_error(campaign_metrics_latency(latency_cells(), by = "n"),
+               "project_id, survey_mode, segment\\), not n:", class = "s160_error")
 })
 
 test_that("a Parquet holding only the short name answers its tracker_* alias (codex-review F7)", {

@@ -218,9 +218,9 @@ campaign_metrics_records <- function(x, dedup = TRUE) {
 #'   \code{\link{campaign_metrics_records}} frame).
 #' @param by Character vector of grouping columns, from the cell dimensions
 #'   (\code{campaign_id} (default), \code{registration_id}, \code{brand},
-#'   \code{client}, \code{fielding_location}, \code{mode}), or any other
-#'   stored column (\code{tracker_topic}, ...) except the latency ones
-#'   (\code{segment}, \code{threshold_min}, ...). The stored names the
+#'   \code{client}, \code{fielding_location}, \code{mode}), or another
+#'   campaign-level column (\code{tracker_topic}, \code{project_id},
+#'   \code{survey_mode}). The stored names the
 #'   disposition readers use (\code{tracker_client}, ...) work too, and the
 #'   result's column keeps the name you passed.
 #' @param rates Append the funnel rates via \code{\link{funnel_rates}} (default
@@ -244,19 +244,13 @@ campaign_metrics_records <- function(x, dedup = TRUE) {
 campaign_metrics_summary <- function(x, by = "campaign_id", rates = TRUE,
                                      percent = FALSE) {
   asked <- as.character(by)
-  # the latency columns repeat each cell's sends once per segment and threshold
-  latency <- intersect(asked, .CAMPAIGN_METRICS_LATENCY_GRAIN)
-  if (length(latency)) {
-    stop_s160(sprintf(paste0("`by` cannot name %s: the sends repeat on every segment and ",
-                             "threshold row. Use campaign_metrics_latency() for latency."),
-                      paste(latency, collapse = ", ")), fn = "campaign_metrics_summary")
-  }
   d <- .campaign_metrics_one_grain(.campaign_metrics_cells(
     x, dedup = TRUE, fn = "campaign_metrics_records", extra = .campaign_metrics_by_columns(asked)))
   if (!"campaign_id" %in% names(d)) {
     stop_s160("`x` has no `campaign_id` column.", fn = "campaign_metrics_summary")
   }
   by <- .campaign_metrics_by(asked, d, "campaign_metrics_summary")
+  .campaign_metrics_check_dims(asked, "campaign_metrics_summary")
   g <- dplyr::summarise(
     dplyr::group_by(d, dplyr::across(dplyr::all_of(by))),
     campaigns   = dplyr::n_distinct(.data$campaign_id),
@@ -274,12 +268,22 @@ campaign_metrics_summary <- function(x, by = "campaign_id", rates = TRUE,
 # The latency columns of the projection: the cell keys, the segment and threshold,
 # and the two values that combine across cells (n, and pct_le / mean_delta_min
 # weighted by it).
-# The latency rows of one cell: every column that differs between them (and so
-# repeats the cell's funnel counts).
-.CAMPAIGN_METRICS_LATENCY_GRAIN <- c("segment", "segment_index", "threshold_min", "n", "pct_le",
-                                     "pct_resp_hit_gt", "n_respondents", "pct_resp_worst_gt",
-                                     "mean_delta_min", "p50_delta_min", "p90_delta_min",
-                                     "p95_delta_min", "n_na_parse", "n_na_missing", "n_na_chain")
+# `by` may name only what a cell is: its keys and the campaign-level columns
+# (`tracker_*`, `project_id`, `survey_mode`; `segment` too for the latency rollup).
+# A value that differs between the latency rows of one cell (a threshold, a
+# count) would split the cell, and its sends would be summed once per row.
+.campaign_metrics_check_dims <- function(by, fn, also = NULL) {
+  ok <- by %in% c(.CAMPAIGN_METRICS_DIMS, "project_id", "survey_mode", also) |
+    startsWith(by, "tracker_")
+  if (!all(ok)) {
+    stop_s160(sprintf(paste0(
+      "`by` can name only cell dimensions (campaign_id, date, hour_local, the tracker_* ",
+      "columns and their short names, project_id, survey_mode%s), not %s: a value that ",
+      "differs between the latency rows of one cell would count its sends more than once."),
+      if (length(also)) paste0(", ", paste(also, collapse = ", ")) else "",
+      paste(by[!ok], collapse = ", ")), fn = fn)
+  }
+}
 
 .CAMPAIGN_METRICS_LATENCY <- c("segment", "segment_index", "threshold_min", "n", "pct_le",
                                "mean_delta_min")
@@ -320,10 +324,10 @@ campaign_metrics_summary <- function(x, by = "campaign_id", rates = TRUE,
 #' @param by Character vector of grouping columns, as in
 #'   \code{\link{campaign_metrics_summary}}: \code{campaign_id} (default),
 #'   \code{date}, \code{hour_local}, \code{registration_id}, \code{brand},
-#'   \code{client}, \code{fielding_location}, \code{mode}, or any stored
-#'   column (\code{tracker_mode}, \code{tracker_topic}, \code{segment}, ...).
-#'   Not \code{segment_index} or \code{threshold_min}: the result is always
-#'   grouped by them.
+#'   \code{client}, \code{fielding_location}, \code{mode}, another
+#'   campaign-level column (\code{tracker_mode}, \code{tracker_topic},
+#'   \code{project_id}, \code{survey_mode}), or \code{segment}. The result is
+#'   always grouped by \code{segment_index} and \code{threshold_min} too.
 #' @param segment_index Optional integer vector: keep only these segments.
 #'   \code{NULL} (default) keeps every segment.
 #' @param threshold_min Optional numeric vector: keep only these thresholds
@@ -372,11 +376,8 @@ campaign_metrics_latency <- function(x, by = "campaign_id", segment_index = NULL
                       paste(miss, collapse = ", "), .columns_hint(d, "x")), fn = fn)
   }
   by <- .campaign_metrics_by(asked, d, fn)
-  fixed <- intersect(by, c("segment_index", "threshold_min"))
-  if (length(fixed)) {
-    stop_s160(sprintf("`by` cannot name %s: the result is always grouped by it.",
-                      paste(fixed, collapse = ", ")), fn = fn)
-  }
+  # segment_index and threshold_min are always grouped; segment is a label of them
+  .campaign_metrics_check_dims(asked, fn, also = "segment")
   for (arg in c("segment_index", "threshold_min")) {
     v <- get(arg)
     if (!is.null(v) && (!is.numeric(v) || length(v) == 0L || anyNA(v))) {
