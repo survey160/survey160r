@@ -131,6 +131,8 @@ and Project Tracker dimensions per campaign, date, and hour
     analysis-ready cells, one row per cell.
   \item \code{\link{campaign_metrics_summary}} -- funnel counts and rates by
     any dimension.
+  \item \code{\link{campaign_metrics_latency}} -- recipient latency by any
+    dimension, per segment and threshold.
   \item \code{\link{funnel_rates}} -- the funnel-rate definitions shared with
     \code{\link{disposition_funnel}}.
 }

@@ -20,7 +20,7 @@
 # `before` (a Date) keeps only rows dated before it: the history a planned
 # start would see, so a past campaign's own outcome never scores its sample.
 .completion_history_sql <- function(con, source, phones = NULL, before = NULL) {
-  q <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+  q <- function(x) .disposition_quote(con, x)
   pre <- if (!is.null(before)) {
     paste("disposition_date <", DBI::dbQuoteString(con, format(before, "%Y-%m-%d")))
   }

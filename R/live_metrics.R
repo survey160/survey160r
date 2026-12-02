@@ -90,6 +90,9 @@
 #' @param dest Directory to save the files in. \code{NULL} (default) caches
 #'   under \code{tools::R_user_dir("survey160r", "cache")}.
 #' @param refresh \code{TRUE} re-downloads every day in the range, final or not.
+#' @param progress Show a progress bar over the days. Defaults to
+#'   \code{interactive()}: a bar in an interactive session, silent in batch or
+#'   scheduled runs.
 #' @return A character vector of local Parquet paths, named by ET day
 #'   (\code{"YYYY-MM-DD"}), for the days that have a file.
 #' @seealso \code{\link{live_metrics_error_rates}},
@@ -103,7 +106,7 @@
 #' @export
 live_metrics_pull <- function(date_from = NULL, date_to = NULL,
                               env = .ENV_CHOICES, dest = NULL,
-                              refresh = FALSE) {
+                              refresh = FALSE, progress = interactive()) {
   fn <- "live_metrics_pull"
   env <- match.arg(env)
   to <- .live_metrics_day(date_to, "date_to", fn) %||% .live_metrics_today()
@@ -115,6 +118,7 @@ live_metrics_pull <- function(date_from = NULL, date_to = NULL,
                       .live_metrics_today()), fn = fn)
   }
   .require_single_logical(refresh, "refresh", fn)
+  .require_single_logical(progress, "progress", fn)
   loc <- resolve_dataset("live_metrics", env, fn = fn)
   prefix <- dataset_tiers("live_metrics")[[env]]$prefix
 
@@ -132,7 +136,14 @@ live_metrics_pull <- function(date_from = NULL, date_to = NULL,
   paths <- character(0)
   fetched <- 0L
   missing <- character(0)
+  bar <- NULL
+  if (progress) {
+    bar <- utils::txtProgressBar(min = 0, max = length(days), style = 3)
+    # closed before the summary on success; on a failed download, at exit
+    on.exit(if (!is.null(bar)) close(bar), add = TRUE)
+  }
   for (i in seq_along(days)) {
+    if (progress) utils::setTxtProgressBar(bar, i - 1L)
     day <- format(days[[i]])
     name <- sprintf("dt=%s.parquet", day)
     local <- file.path(dir, name)
@@ -149,6 +160,11 @@ live_metrics_pull <- function(date_from = NULL, date_to = NULL,
     }
     paths[[day]] <- got
     fetched <- fetched + as.integer(again)
+  }
+  if (progress) {
+    utils::setTxtProgressBar(bar, length(days))
+    close(bar)
+    bar <- NULL
   }
   message(sprintf("Pulled %d live-metrics day(s): %d downloaded, %d cached%s.",
                   length(paths), fetched, length(paths) - fetched,

@@ -449,6 +449,16 @@
 #'   count(wave, opted_out) |>
 #'   collect()
 #'
+#' # A campaign-level value as a column: each campaign's share of first
+#' # follow-ups sent within 3 minutes, carried next to every number's period
+#' latency <- campaign_metrics_latency(campaign_metrics_pull(), segment_index = 1L,
+#'                                     threshold_min = 3L)
+#' latency$latency_band <- cut(latency$pct_le, c(-Inf, 50, 80, 95, Inf))
+#' disposition_periods(dataset, by = c("campaign_id", "latency_band"),
+#'                     labels = latency[c("campaign_id", "latency_band")]) |>
+#'   count(latency_band, label) |>
+#'   collect()
+#'
 #' # Calendar weeks, since the first send in scope
 #' disposition_periods(dataset, period = "week", date_from = "2026-01-01") |>
 #'   count(period_index, period_start) |>
@@ -491,9 +501,9 @@ disposition_periods <- function(dataset, by = "campaign_id", labels = NULL,
                                         reserved = .disposition_periods_reserved)
     by <- .disposition_check_group_cols(by, NULL, source, labels, fn,
                                         reserved = .disposition_periods_reserved)
-    dict <- .disposition_periods_dict(con, .disposition_recontact_labeled(con, labels, base_all, by),
+    dict <- .disposition_periods_dict(con, .disposition_labeled_sql(con, labels, base_all, by),
                                       by)
-    rows <- .disposition_periods_rows(con, .disposition_recontact_labeled(con, labels, base, by),
+    rows <- .disposition_periods_rows(con, .disposition_labeled_sql(con, labels, base, by),
                                       dict, by, flags)
   } else {
     rows <- .disposition_periods_calendar(con, base, base_all, period, flags)

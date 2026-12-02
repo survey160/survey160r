@@ -19,9 +19,10 @@
 
 # Read the projection Parquet, projecting to the cell columns with nanoparquet
 # column pushdown (col_select), so the wide recipient-latency columns are never
-# read. Only the columns that exist are requested, so a slimmer projection still
-# reads.
-.campaign_metrics_read_parquet <- function(dataset, fn = NULL) {
+# read (`latency = TRUE`: the latency columns instead of the funnel counts).
+# Only the columns that exist are requested, so a slimmer projection still
+# reads. `extra`: more columns to read when present (the `by` columns).
+.campaign_metrics_read_parquet <- function(dataset, fn = NULL, latency = FALSE, extra = NULL) {
   if (!is.character(dataset) || length(dataset) != 1L || !nzchar(dataset)) {
     stop_s160(sprintf("`x` must be a single Parquet path or a data frame%s.",
                       .not_got(dataset)), fn = fn)
@@ -32,7 +33,8 @@
       .path_hint(dataset) %||% ""))
   }
   want <- c("campaign_id", "date", "hour_local",
-            unname(.CAMPAIGN_METRICS_RENAME), .CAMPAIGN_METRICS_COUNTS)
+            unname(.CAMPAIGN_METRICS_RENAME),
+            if (latency) .CAMPAIGN_METRICS_LATENCY else .CAMPAIGN_METRICS_COUNTS, extra)
   cols <- intersect(want, nanoparquet::read_parquet_schema(dataset)$name)
   as.data.frame(nanoparquet::read_parquet(dataset, col_select = cols))
 }
@@ -134,31 +136,70 @@ funnel_rates <- function(x, sent = "n_sent", engaged = "n_engaged",
 #' }
 #' @export
 campaign_metrics_records <- function(x, dedup = TRUE) {
+  .campaign_metrics_cells(x, dedup, fn = "campaign_metrics_records")
+}
+
+# The records frame, keeping the `extra` columns too when `x` has them (the
+# summary's `by` columns, stored names included). They are campaign-level, so
+# the dedup is unchanged.
+.campaign_metrics_cells <- function(x, dedup, fn, extra = NULL) {
   d <- if (is.data.frame(x)) {
     as.data.frame(x)
   } else {
-    .campaign_metrics_read_parquet(x, fn = "campaign_metrics_records")
+    .campaign_metrics_read_parquet(x, fn = fn, extra = extra)
   }
   d <- .campaign_metrics_rename(d)
   miss <- setdiff(.CAMPAIGN_METRICS_COUNTS, names(d))
   if (length(miss)) {
     stop_s160(sprintf("`x` is missing funnel column(s): %s (%s).",
                       paste(miss, collapse = ", "), .columns_hint(d, "x")),
-              fn = "campaign_metrics_records")
+              fn = fn)
   }
-  keep <- intersect(c(.CAMPAIGN_METRICS_DIMS, .CAMPAIGN_METRICS_COUNTS), names(d))
+  keep <- intersect(c(.CAMPAIGN_METRICS_DIMS, .CAMPAIGN_METRICS_COUNTS, extra), names(d))
   d <- d[, keep, drop = FALSE]
   if (isTRUE(dedup)) d <- as.data.frame(dplyr::distinct(d))
   d
 }
 
+# The columns to read for `by`: each name as given and its other spelling
+# (tracker_<x> <-> <x>), so a file holding either one has it read.
+.campaign_metrics_by_columns <- function(by) {
+  short <- names(.CAMPAIGN_METRICS_RENAME)[match(by, .CAMPAIGN_METRICS_RENAME)]
+  stored <- unname(.CAMPAIGN_METRICS_RENAME[by])
+  unique(c(by, short[!is.na(short)], stored[!is.na(stored)]))
+}
+
+# `by` as the records frame names it: a stored tracker_<x> name the frame does
+# not have maps to its short name (a frame that has both keeps the one asked
+# for). Every name must then be a column of `d`.
+.campaign_metrics_by <- function(by, d, fn) {
+  stored <- match(by, .CAMPAIGN_METRICS_RENAME)
+  stored[by %in% names(d)] <- NA
+  by[!is.na(stored)] <- names(.CAMPAIGN_METRICS_RENAME)[stored[!is.na(stored)]]
+  if (anyDuplicated(by)) {
+    stop_s160(sprintf("`by` names one column twice: %s.",
+                      paste(unique(by[duplicated(by)]), collapse = ", ")), fn = fn)
+  }
+  bad <- setdiff(by, names(d))
+  if (length(bad)) {
+    stop_s160(sprintf("`by` column(s) not in `x`: %s (available: %s)",
+                      paste(bad, collapse = ", "),
+                      paste(names(d), collapse = ", ")),
+              fn = fn)
+  }
+  by
+}
+
 # The projection carries two grains per (campaign_id, date): hour cells and a
 # day-total cell (hour_local = NA) holding the same sends, so summing every cell
 # counts each send twice. Keep the day total where a (campaign_id, date) has
-# one, else its hour cells -- one grain per day, each send counted once.
-.campaign_metrics_one_grain <- function(d) {
+# one, else its hour cells -- one grain per day, each send counted once. The
+# latency cells pass `keys` with their segment and threshold, each of which has
+# its own day total.
+.campaign_metrics_one_grain <- function(d, keys = c("campaign_id", "date")) {
   if (!"hour_local" %in% names(d) || !anyNA(d$hour_local)) return(d)
-  key <- paste(d[["campaign_id"]], d[["date"]], sep = "\r")
+  # a key column the frame lacks (a frame without `date`) is left out, as one value
+  key <- do.call(paste, c(unname(as.list(d[intersect(keys, names(d))])), sep = "\r"))
   is_day <- is.na(d$hour_local)
   d[is_day | !(key %in% key[is_day]), , drop = FALSE]
 }
@@ -177,7 +218,11 @@ campaign_metrics_records <- function(x, dedup = TRUE) {
 #'   \code{\link{campaign_metrics_records}} frame).
 #' @param by Character vector of grouping columns, from the cell dimensions
 #'   (\code{campaign_id} (default), \code{registration_id}, \code{brand},
-#'   \code{client}, \code{fielding_location}, \code{mode}).
+#'   \code{client}, \code{fielding_location}, \code{mode}), or another
+#'   campaign-level column (\code{tracker_topic}, \code{project_id},
+#'   \code{survey_mode}). The stored names the
+#'   disposition readers use (\code{tracker_client}, ...) work too, and the
+#'   result's column keeps the name you passed.
 #' @param rates Append the funnel rates via \code{\link{funnel_rates}} (default
 #'   \code{TRUE}).
 #' @param percent Passed to \code{\link{funnel_rates}}: proportions (default) or
@@ -198,18 +243,14 @@ campaign_metrics_records <- function(x, dedup = TRUE) {
 #' @export
 campaign_metrics_summary <- function(x, by = "campaign_id", rates = TRUE,
                                      percent = FALSE) {
-  d <- .campaign_metrics_one_grain(campaign_metrics_records(x))
+  asked <- as.character(by)
+  d <- .campaign_metrics_one_grain(.campaign_metrics_cells(
+    x, dedup = TRUE, fn = "campaign_metrics_records", extra = .campaign_metrics_by_columns(asked)))
   if (!"campaign_id" %in% names(d)) {
     stop_s160("`x` has no `campaign_id` column.", fn = "campaign_metrics_summary")
   }
-  by <- as.character(by)
-  bad <- setdiff(by, names(d))
-  if (length(bad)) {
-    stop_s160(sprintf("`by` column(s) not in `x`: %s (available: %s)",
-                      paste(bad, collapse = ", "),
-                      paste(names(d), collapse = ", ")),
-              fn = "campaign_metrics_summary")
-  }
+  by <- .campaign_metrics_by(asked, d, "campaign_metrics_summary")
+  .campaign_metrics_check_dims(asked, "campaign_metrics_summary")
   g <- dplyr::summarise(
     dplyr::group_by(d, dplyr::across(dplyr::all_of(by))),
     campaigns   = dplyr::n_distinct(.data$campaign_id),
@@ -219,6 +260,159 @@ campaign_metrics_summary <- function(x, by = "campaign_id", rates = TRUE,
     n_completed = sum(.data$n_completed, na.rm = TRUE),
     .groups = "drop")
   g <- as.data.frame(g)
+  names(g)[seq_along(by)] <- asked
   if (isTRUE(rates)) g <- funnel_rates(g, percent = percent)
+  g
+}
+
+# The latency columns of the projection: the cell keys, the segment and threshold,
+# and the two values that combine across cells (n, and pct_le / mean_delta_min
+# weighted by it).
+# `by` may name only what a cell is: its keys and the campaign-level columns
+# (`tracker_*`, `project_id`, `survey_mode`; `segment` too for the latency rollup).
+# A value that differs between the latency rows of one cell (a threshold, a
+# count) would split the cell, and its sends would be summed once per row.
+.campaign_metrics_check_dims <- function(by, fn, also = NULL) {
+  ok <- by %in% c(.CAMPAIGN_METRICS_DIMS, "project_id", "survey_mode", also) |
+    startsWith(by, "tracker_")
+  if (!all(ok)) {
+    stop_s160(sprintf(paste0(
+      "`by` can name only cell dimensions (campaign_id, date, hour_local, the tracker_* ",
+      "columns and their short names, project_id, survey_mode%s), not %s: a value that ",
+      "differs between the latency rows of one cell would count its sends more than once."),
+      if (length(also)) paste0(", ", paste(also, collapse = ", ")) else "",
+      paste(by[!ok], collapse = ", ")), fn = fn)
+  }
+}
+
+.CAMPAIGN_METRICS_LATENCY <- c("segment", "segment_index", "threshold_min", "n", "pct_le",
+                               "mean_delta_min")
+
+# A mean of `x` weighted by `w` over the cells where `x` is known (NA if none).
+.weighted_mean_na <- function(x, w) {
+  ok <- !is.na(x)
+  if (!any(ok)) return(NA_real_)
+  sum(x[ok] * w[ok]) / sum(w[ok])
+}
+
+#' Summarize the latency cells of campaign metrics by dimension
+#'
+#' Rolls the recipient-latency cells of the campaign-metrics projection up to
+#' one row per group, segment and threshold. Each cell holds \code{n} timed
+#' follow-ups and \code{pct_le}, the percent of them sent within
+#' \code{threshold_min} minutes of the reply before them; a group's
+#' \code{pct_le} is the mean of its cells' values weighted by \code{n}, so it
+#' is the percent of the group's follow-ups. \code{mean_delta_min} is weighted
+#' the same way. The stored percentiles (\code{p50_delta_min}, ...) are not
+#' returned: a percentile of a group cannot be computed from its cells'
+#' percentiles.
+#'
+#' As in \code{\link{campaign_metrics_summary}}, each \code{(campaign_id, date)}
+#' is counted at one grain: its day-total cells (\code{hour_local = NA}) when
+#' present, else its hour cells; with \code{by} including \code{hour_local},
+#' always the hour cells. Cells with no timed follow-up (\code{n = 0},
+#' the funnel-only rows) and cells with a missing \code{pct_le} add nothing.
+#'
+#' Segments are numbered within each campaign: \code{segment_index} 1 is the
+#' time from the reply to the first question to the send of the second, 2 the
+#' next pair, and so on, and the questions differ between campaigns. The
+#' result has the \code{segment} label (the two question names) only when
+#' \code{by} includes \code{campaign_id}, where each index has one label.
+#'
+#' @param x A path to a campaign-metrics Parquet (from
+#'   \code{\link{campaign_metrics_pull}}), or a data frame with its columns.
+#' @param by Character vector of grouping columns, as in
+#'   \code{\link{campaign_metrics_summary}}: \code{campaign_id} (default),
+#'   \code{date}, \code{hour_local}, \code{registration_id}, \code{brand},
+#'   \code{client}, \code{fielding_location}, \code{mode}, another
+#'   campaign-level column (\code{tracker_mode}, \code{tracker_topic},
+#'   \code{project_id}, \code{survey_mode}), or \code{segment}. The result is
+#'   always grouped by \code{segment_index} and \code{threshold_min} too.
+#' @param segment_index Optional integer vector: keep only these segments.
+#'   \code{NULL} (default) keeps every segment.
+#' @param threshold_min Optional numeric vector: keep only these thresholds
+#'   (stored ones are 1, 3, 5 and 10 minutes). \code{NULL} (default) keeps all.
+#' @return A data frame, one row per \code{by} group, \code{segment_index} and
+#'   \code{threshold_min}: the \code{by} columns, \code{segment_index},
+#'   \code{segment} (only when \code{by} includes \code{campaign_id}),
+#'   \code{threshold_min}, \code{campaigns} (distinct campaigns with a timed
+#'   follow-up), \code{n} (timed follow-ups), \code{pct_le} (0-100) and
+#'   \code{mean_delta_min}. Sorted by the grouping columns.
+#' @seealso \code{\link{campaign_metrics_summary}} (the funnel counts of the same
+#'   cells), \code{\link{latency_report}} (how the cells are computed)
+#' @examples
+#' cells <- data.frame(
+#'   campaign_id = c(1L, 1L, 2L),
+#'   date = as.Date("2026-01-10"),
+#'   hour_local = c(9L, 10L, 9L),
+#'   tracker_client = c("a", "a", "b"),
+#'   segment = "intro to q1", segment_index = 1L, threshold_min = 3L,
+#'   n = c(10L, 30L, 20L), pct_le = c(50, 90, 75), mean_delta_min = c(4, 1, 2)
+#' )
+#' campaign_metrics_latency(cells)                        # per campaign
+#' campaign_metrics_latency(cells, by = "client")         # per client
+#' \dontrun{
+#' s160_gcs_init()
+#' campaign_metrics_latency(campaign_metrics_pull(), by = "mode",
+#'                          segment_index = 1L, threshold_min = 3L)
+#' }
+#' @export
+campaign_metrics_latency <- function(x, by = "campaign_id", segment_index = NULL,
+                                     threshold_min = NULL) {
+  fn <- "campaign_metrics_latency"
+  asked <- as.character(by)
+  d <- if (is.data.frame(x)) {
+    as.data.frame(x)
+  } else {
+    # every stored column `by` can name, not only the five renamed dimensions
+    .campaign_metrics_read_parquet(x, fn = fn, latency = TRUE,
+                                   extra = .campaign_metrics_by_columns(asked))
+  }
+  d <- .campaign_metrics_rename(d)
+  need <- c("campaign_id", setdiff(.CAMPAIGN_METRICS_LATENCY, c("segment", "mean_delta_min")))
+  miss <- setdiff(need, names(d))
+  if (length(miss)) {
+    stop_s160(sprintf("`x` is missing latency column(s): %s (%s).",
+                      paste(miss, collapse = ", "), .columns_hint(d, "x")), fn = fn)
+  }
+  by <- .campaign_metrics_by(asked, d, fn)
+  # segment_index and threshold_min are always grouped; segment is a label of them
+  .campaign_metrics_check_dims(asked, fn, also = "segment")
+  for (arg in c("segment_index", "threshold_min")) {
+    v <- get(arg)
+    if (!is.null(v) && (!is.numeric(v) || length(v) == 0L || anyNA(v))) {
+      stop_s160(sprintf("`%s` must be a numeric vector with no NA, or NULL%s.", arg, .not_got(v)),
+                fn = fn)
+    }
+    if (!is.null(v)) d <- d[d[[arg]] %in% v, , drop = FALSE]
+  }
+  # cells without a timed follow-up go first, so a day total with none never
+  # displaces measured hour cells
+  if (!"mean_delta_min" %in% names(d)) d$mean_delta_min <- rep(NA_real_, nrow(d))
+  d <- d[!is.na(d$n) & d$n > 0 & !is.na(d$pct_le), , drop = FALSE]
+  d <- if ("hour_local" %in% by) {
+    # grouped by hour: the hour cells, never the day totals (hour_local = NA)
+    d[!is.na(d$hour_local), , drop = FALSE]
+  } else {
+    .campaign_metrics_one_grain(d, c("campaign_id", "date", "segment_index", "threshold_min"))
+  }
+  # one label per group when grouped by campaign; a `by` segment is its own key
+  labelled <- "campaign_id" %in% by && "segment" %in% names(d) && !"segment" %in% by
+  keys <- c(by, "segment_index", "threshold_min")
+  g <- dplyr::summarise(
+    dplyr::group_by(d, dplyr::across(dplyr::all_of(keys))),
+    s160_label = if (labelled) dplyr::first(.data$segment) else NA_character_,
+    campaigns = dplyr::n_distinct(.data$campaign_id),
+    pct_le = sum(.data$pct_le * .data$n) / sum(.data$n),
+    mean_delta_min = .weighted_mean_na(.data$mean_delta_min, .data$n),
+    n = sum(.data$n),
+    .groups = "drop")
+  g <- as.data.frame(g)
+  if (labelled) g$segment <- g$s160_label
+  ord <- do.call(order, c(unname(as.list(g[keys])), list(method = "radix")))
+  g <- g[ord, c(by, "segment_index", if (labelled) "segment", "threshold_min", "campaigns", "n",
+                "pct_le", "mean_delta_min"), drop = FALSE]
+  names(g)[seq_along(by)] <- asked
+  rownames(g) <- NULL
   g
 }

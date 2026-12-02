@@ -9,7 +9,8 @@ live_metrics_pull(
   date_to = NULL,
   env = .ENV_CHOICES,
   dest = NULL,
-  refresh = FALSE
+  refresh = FALSE,
+  progress = interactive()
 )
 }
 \arguments{
@@ -28,6 +29,10 @@ and yesterday's files, so a file need not come from a run on its own day).}
 under \code{tools::R_user_dir("survey160r", "cache")}.}
 
 \item{refresh}{\code{TRUE} re-downloads every day in the range, final or not.}
+
+\item{progress}{Show a progress bar over the days. Defaults to
+\code{interactive()}: a bar in an interactive session, silent in batch or
+scheduled runs.}
 }
 \value{
 A character vector of local Parquet paths, named by ET day

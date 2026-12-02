@@ -92,3 +92,45 @@ test_that("summary on a real latency report matches latency_funnel()", {
   expect_identical(s$n_sent, sum(f$n_sent))
   expect_identical(s$n_completed, sum(f$n_completed))
 })
+
+test_that("`by` takes the stored tracker_* names and keeps the name passed", {
+  short <- campaign_metrics_summary(raw_metrics(), by = "registration_id")
+  stored <- campaign_metrics_summary(raw_metrics(), by = "tracker_registration_id")
+  expect_identical(names(stored)[1], "tracker_registration_id")
+  expect_identical(unname(stored[-1]), unname(short[-1]))
+  expect_identical(stored$tracker_registration_id, short$registration_id)
+  expect_error(campaign_metrics_summary(raw_metrics(), by = c("brand", "tracker_brand")),
+               "names one column twice: brand", class = "s160_error")
+})
+
+test_that("a frame with both names groups by the one asked for (codex-review F3)", {
+  d <- raw_metrics()
+  d$mode <- "SMS"
+  expect_identical(campaign_metrics_summary(d, by = "tracker_mode")$tracker_mode, c("Live", "T2W"))
+  expect_identical(campaign_metrics_summary(d, by = "mode")$mode, "SMS")
+})
+
+test_that("a frame without `date` still sums its day totals (codex-review F1)", {
+  d <- data.frame(campaign_id = 1L, hour_local = c(NA, 9L), n_sent = c(10, 10),
+                  n_engaged = 1, n_opted_in = 0, n_completed = 0)
+  expect_identical(campaign_metrics_summary(d)$n_sent, 10)
+})
+
+test_that("`by` refuses the latency columns, which repeat the sends (codex-review F5)", {
+  d <- raw_metrics()
+  d$threshold_min <- d$threshold
+  expect_error(campaign_metrics_summary(d, by = "threshold_min"),
+               "not threshold_min", class = "s160_error")
+  # codex-review F8: a terminal count differs between the latency rows too
+  d$n_ineligible <- c(1, 0, 0, 0)
+  expect_error(campaign_metrics_summary(d, by = "n_ineligible"), "not n_ineligible",
+               class = "s160_error")
+  expect_identical(nrow(campaign_metrics_summary(d, by = "tracker_mode")), 2L)
+})
+
+test_that("a Parquet holding only the short name answers its tracker_* alias (codex-review F7)", {
+  d <- campaign_metrics_records(raw_metrics())
+  path <- withr::local_tempfile(fileext = ".parquet")
+  nanoparquet::write_parquet(d, path)
+  expect_identical(campaign_metrics_summary(path, by = "tracker_mode")$tracker_mode, c("Live", "T2W"))
+})

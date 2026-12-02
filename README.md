@@ -9,7 +9,7 @@ R package for accessing Survey160 campaign data, across these areas:
 - **[Disposition paths](#disposition-paths)** -- follow each number's campaigns in order and match sequences (no reply, then engaged, then completed), or measure what happens after a given step.
 - **[Completion estimates](#completion-estimates)** -- estimate a planned survey's opt-in and completion rates from its design and sample, size the sample for a target number of completes, and rank or trim a list by each number's chance of completing.
 - **[Opt-out screening](#opt-out-screening)** -- screen a phone sample against the opt-out list, flagging numbers that have opted out before you field.
-- **[Campaign metrics](#campaign-metrics)** -- download the consolidated per-campaign metrics + recipient-latency projection (`campaign_all.parquet`) with `campaign_metrics_pull()`, read it into analysis-ready cells with `campaign_metrics_records()`, and roll those up to funnel counts and rates by any project dimension with `campaign_metrics_summary()`.
+- **[Campaign metrics](#campaign-metrics)** -- download the consolidated per-campaign metrics + recipient-latency projection (`campaign_all.parquet`) with `campaign_metrics_pull()`, read it into analysis-ready cells with `campaign_metrics_records()`, and roll those up to funnel counts and rates by any project dimension with `campaign_metrics_summary()`, or to recipient latency with `campaign_metrics_latency()`.
 - **[Delivery errors](#delivery-errors)** -- download the hour-by-hour, fleet-wide live delivery counts (one file per ET day) with `live_metrics_pull()` and roll them up with `live_metrics_error_rates()` to daily and cumulative delivery error rates by carrier, brand, or campaign, with T-Mobile 4780 split out.
 - **[Latency analysis](#latency-analysis)** -- compute a per-campaign recipient-latency report from a raw campaign CSV, as an in-memory R object.
 - **[Raw data access](#raw-data-access)** -- read campaign results from Google Cloud Storage (`s160_gcs_*`) and trigger fresh exports via the API (`s160_api_*`).
@@ -31,6 +31,7 @@ R package for accessing Survey160 campaign data, across these areas:
 | Rank or trim a sample by each number's chance of completing, before quoting | `completion_model_fit()` then `completion_score(m, my_sample$phone, dataset = dataset, mode = "T2W")`, then sort on `p_complete` | [Completion estimates](#completion-estimates) |
 | Drop numbers that opted out | `opt_out_pull()` then `opt_out_screen(my_sample, optout)`, then `subset()` on the appended `opted_out` | [Opt-out screening](#opt-out-screening) |
 | Funnel rates across the fleet by registration, brand, client, or mode | `campaign_metrics_pull()` then `campaign_metrics_summary(path, by = )` | [Campaign metrics](#campaign-metrics) |
+| Recipient latency across the fleet by the same dimensions | `campaign_metrics_pull()` then `campaign_metrics_latency(path, by = )` | [Campaign metrics](#campaign-metrics) |
 | Delivery error rates by carrier and day, daily and cumulative, across every ongoing campaign | `live_metrics_pull()` then `live_metrics_error_rates(paths)` | [Delivery errors](#delivery-errors) |
 | See how fast each message followed the last one in a campaign | `latency_run(campaign_id, data)` | [Latency analysis](#latency-analysis) |
 | How many recipients reached each question | `question_funnel(data, c("intro", "q1", "close"))` | [Latency analysis](#latency-analysis) |
@@ -213,6 +214,14 @@ campaign_metrics_summary(path, by = c("brand", "mode"), percent = TRUE)
 ```
 
 The projection holds counts, not phone numbers, so there is no screen here. To scope a rollup (a date window, a set of campaigns), read the cells with `campaign_metrics_records()`, filter, and pass the frame to `campaign_metrics_summary()`; never sum the raw Parquet yourself, it repeats each count across latency rows. Details in `?campaign_metrics_summary`.
+
+The same cells hold recipient latency: for each question pair (`segment_index`) and threshold (1, 3, 5, 10 minutes), the percent of follow-ups sent within that many minutes of the reply. `campaign_metrics_latency()` rolls them up, weighting each cell by its follow-ups:
+
+```r
+campaign_metrics_latency(path, by = "mode", segment_index = 1L, threshold_min = 3L)
+```
+
+Details in `?campaign_metrics_latency`.
 
 ## Delivery errors
 

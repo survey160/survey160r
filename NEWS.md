@@ -1,5 +1,26 @@
 # survey160r (development version)
 
+## New: fleet latency rollup and consistency fixes (0.92.0)
+
+* New `campaign_metrics_latency()`: rolls the recipient-latency cells of the
+  campaign-metrics projection up by any project dimension, per segment and
+  threshold, weighting each cell by its follow-ups (`n`). It counts each
+  campaign-day at one grain, as `campaign_metrics_summary()` does, and does not
+  return the stored percentiles, which cannot be combined across cells.
+* `campaign_metrics_summary(by = )` also accepts the stored `tracker_*` names
+  (`tracker_client`, ...) that the disposition readers use; the result keeps
+  the name passed.
+* `disposition_funnel(grain = "group")` is an alias of `grain = "all"`, the
+  name `disposition_recontact()` uses for one row per group.
+* `live_metrics_pull()` gains `progress` (default `interactive()`), a progress
+  bar over the days, like the other pulls.
+* `?disposition_periods` shows how to carry a campaign-level value, such as a
+  latency band, next to each number's periods through `labels`.
+* Internal: the `labels` / `by` checks and the `labels` join shared by
+  `disposition_recontact()` and `disposition_periods()` moved to
+  `R/disposition_lazy.R` with the rest of the DuckDB plumbing, and every
+  DuckDB reader quotes identifiers through one helper.
+
 ## Fix: `labels` with numeric ids of 100,000 and above (0.91.1)
 
 * In `disposition_recontact()` and `disposition_periods()`, on a dataset whose
