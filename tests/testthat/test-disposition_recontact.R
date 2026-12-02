@@ -205,8 +205,10 @@ test_that("`labels` is validated", {
                "named like a stored or generated column: survey_mode", class = "s160_error")
   expect_error(disposition_recontact(p, "n_phones",
                                      labels = data.frame(campaign_id = 1, n_phones = "a",
-                                                         s160_x = 1, before_same_x = 1)),
-               "named like a stored or generated column: n_phones, s160_x, before_same_x",
+                                                         s160_x = 1, before_same_x = 1,
+                                                         Completion_Known = "a")),
+               paste("named like a stored or generated column: n_phones, s160_x,",
+                     "before_same_x, Completion_Known"),
                class = "s160_error")
   expect_error(disposition_recontact(p, "project",
                                      labels = data.frame(campaign_id = c(1, 1, NA),

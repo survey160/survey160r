@@ -58,7 +58,9 @@
   labels <- as.data.frame(labels, stringsAsFactors = FALSE)
   cols <- setdiff(names(labels), "campaign_id")
   lower <- tolower(cols)
-  clash <- cols[lower %in% tolower(c(source$cols, .DISPOSITION_RECONTACT_GENERATED)) |
+  # `completion_known` is a column of the shared base query (.disposition_base_sql)
+  clash <- cols[lower %in% tolower(c(source$cols, .DISPOSITION_RECONTACT_GENERATED,
+                                     "completion_known")) |
                   startsWith(lower, "s160_") | grepl("^n?_?before_same_", lower)]
   if (length(clash) > 0L) {
     stop_s160(sprintf(paste0(
@@ -237,6 +239,10 @@
 #' ids.
 #'
 #' @inheritParams disposition_steps
+#' @param sample_frac Optional number in (0, 1]: keep a deterministic sample of
+#'   that fraction of phones (by an md5 of the phone, so the same phones on every
+#'   machine and DuckDB version), with all of their campaigns. Counts scale with
+#'   the fraction; rates do not.
 #' @param by Character vector of the column(s) that define a group of
 #'   campaigns: stored columns or \code{labels} columns. Default
 #'   \code{"campaign_id"}, each campaign its own group.

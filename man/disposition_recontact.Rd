@@ -47,9 +47,8 @@ returns no rows.}
 
 \item{sample_frac}{Optional number in (0, 1]: keep a deterministic sample of
 that fraction of phones (by an md5 of the phone, so the same phones on every
-machine and DuckDB version). \code{0.1} makes full-projection exploration
-~10x cheaper; the 10\% sample matches the full data to within 0.02 points
-on prod.}
+machine and DuckDB version), with all of their campaigns. Counts scale with
+the fraction; rates do not.}
 
 \item{campaign_ids}{Optional vector of campaign ids: only these campaigns
 are read, so the history covers only them (see Scope).}
