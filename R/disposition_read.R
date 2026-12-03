@@ -1331,6 +1331,9 @@ disposition_records <- function(dataset, phones = NULL, campaign_ids = NULL,
 #'   with \code{"history"} in \code{columns}, adds the counts of the number's
 #'   campaigns dated within each window before \code{as_of}, as in
 #'   \code{\link{disposition_steps}}. A campaign without a date is in no window.
+#'   Like the rest of the block, a window reads every campaign in scope: with
+#'   an \code{as_of} in the past, pass the same date as \code{date_to} so later
+#'   campaigns are not counted.
 #' @return \code{sample} with the \code{\link{disposition_summary}} columns
 #'   appended (see there for their meaning and order): \code{n_campaigns},
 #'   \code{campaigns}, \code{n_engaged}, \code{n_opted_in}, \code{n_completed},
