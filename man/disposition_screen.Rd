@@ -13,7 +13,8 @@ disposition_screen(
   date_to = NULL,
   columns = "summary",
   as_of = Sys.Date(),
-  undeliverable_codes = .DISPOSITION_UNDELIVERABLE_CODES
+  undeliverable_codes = .DISPOSITION_UNDELIVERABLE_CODES,
+  history_days = NULL
 )
 }
 \arguments{
@@ -39,6 +40,11 @@ today); a \code{Date} or date string. Only read with \code{"history"}.}
 \code{undeliverable} in the history block, as in
 \code{\link{disposition_steps}}; \code{NULL} treats every no-reply row as a
 plain non-response. Only read with \code{"history"}.}
+
+\item{history_days}{Optional whole numbers of days, e.g. \code{c(120, 240)}:
+with \code{"history"} in \code{columns}, adds the counts of the number's
+campaigns dated within each window before \code{as_of}, as in
+\code{\link{disposition_steps}}. A campaign without a date is in no window.}
 }
 \value{
 \code{sample} with the \code{\link{disposition_summary}} columns
@@ -59,8 +65,12 @@ plain non-response. Only read with \code{"history"}.}
   \code{history_segment}, \code{steps_since_reply},
   \code{steps_since_complete}, \code{steps_since_undeliverable},
   \code{days_since_reply}, \code{days_since_complete},
-  \code{days_since_undeliverable} follows (a never-contacted phone: counts
-  \code{0}, \code{first_contact}, recency \code{NA}); with
+  \code{days_since_undeliverable}, \code{prior_refused},
+  \code{prior_terminated}, \code{prior_ineligible},
+  \code{days_since_refused}, \code{days_since_terminated}, then the five
+  \code{prior_*_<d>d} columns of each \code{history_days} window, follows
+  (a never-contacted phone: counts \code{0}, \code{first_contact}, recency
+  \code{NA}); with
   \code{columns = "history"} alone it is the only block.
 }
 \description{
@@ -84,7 +94,14 @@ scope, else \code{completer_2_plus}, \code{completer_1}, \code{replied},
 it was the latest campaign) and \code{days_since_reply} /
 \code{days_since_complete} / \code{days_since_undeliverable} (\code{as_of}
 minus that campaign's \code{disposition_date}), \code{NA} until the event has
-happened. They are the columns \code{\link{disposition_steps}(columns =
+happened. The block also counts the campaigns by stored flag, whatever their
+label (\code{prior_refused}, \code{prior_terminated},
+\code{prior_ineligible}, with \code{days_since_refused} and
+\code{days_since_terminated}), and \code{history_days} adds the counts of
+the campaigns dated within that many days of \code{as_of}
+(\code{prior_sends_<d>d}, \code{prior_completes_<d>d},
+\code{prior_replies_<d>d}, \code{prior_refused_<d>d},
+\code{prior_terminated_<d>d}). They are the columns \code{\link{disposition_steps}(columns =
 "history")} carries per step, with the same names and definitions, computed
 here as of the campaign that would come next, so a rule measured on the steps
 table applies to a sample unchanged. A common rule drops
@@ -150,6 +167,12 @@ cleaned <- disposition_screen(my_sample, dataset, phone_col = "phone")
 # terminated); blank-phone rows come back all-NA and are kept
 subset(cleaned, !((n_completed > 0 | n_web_complete > 0) \%in\% TRUE |
   (n_terminated > 0 | n_refused > 0 | n_ineligible > 0) \%in\% TRUE))
+
+# a rule on a recent window: skip numbers terminated twice or more in the
+# last 120 days
+cleaned <- disposition_screen(my_sample, dataset, columns = "history",
+                              history_days = 120)
+subset(cleaned, !(prior_terminated_120d >= 2) \%in\% TRUE)
 
 # the history rule: skip numbers that never answered three or more campaigns
 # or were rejected by the carrier in the last two years, then send the

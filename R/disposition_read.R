@@ -59,7 +59,42 @@
 .DISPOSITION_HISTORY_COLS <- c(
   "prior_completes", "prior_replies", "prior_unanswered", "history_segment",
   "steps_since_reply", "steps_since_complete", "steps_since_undeliverable",
-  "days_since_reply", "days_since_complete", "days_since_undeliverable")
+  "days_since_reply", "days_since_complete", "days_since_undeliverable",
+  "prior_refused", "prior_terminated", "prior_ineligible",
+  "days_since_refused", "days_since_terminated")
+
+# The stored flags the history block counts on their own, apart from the one
+# label a row gets: a row can be terminated and refused at once.
+.DISPOSITION_HISTORY_FLAGS <- c("refused", "terminated", "ineligible")
+
+# What each `history_days` window counts, in output order: sends, then the
+# label-based completes and replies (as prior_completes / prior_replies), then
+# the two flags.
+.DISPOSITION_WINDOW_COUNTS <- c("sends", "completes", "replies", "refused", "terminated")
+
+# The columns `history_days` adds: prior_<count>_<d>d, window by window.
+.disposition_history_day_cols <- function(days) {
+  unlist(lapply(days, function(d) sprintf("prior_%s_%dd", .DISPOSITION_WINDOW_COUNTS, d)))
+}
+
+# `history_days`: NULL, or distinct whole numbers of days. It adds to the
+# history block, so it fails without "history" in `columns` instead of being
+# silently ignored. Returned as integers.
+.disposition_check_history_days <- function(history_days, columns, fn) {
+  if (is.null(history_days)) return(NULL)
+  x <- history_days
+  if (!is.numeric(x) || length(x) == 0L ||
+        !all(is.finite(x) & x >= 1 & x <= 36500 & x == round(x)) || anyDuplicated(x) > 0L) {
+    stop_s160(sprintf(paste0("`history_days` must be NULL or distinct whole numbers of days ",
+                             "from 1 to 36500, e.g. c(120, 240)%s."), .not_got(x)), fn = fn)
+  }
+  if (!"history" %in% columns) {
+    stop_s160(sprintf(paste0("`history_days` adds to the history columns: put \"history\" in ",
+                             "`columns` (received columns = %s)."),
+                      paste(deparse(columns), collapse = "")), fn = fn)
+  }
+  as.integer(x)
+}
 
 .DISPOSITION_SCREEN_GROUPS <- c("summary", "history")
 
@@ -327,10 +362,11 @@
 # the recency columns of disposition_steps(columns = "history"), computed over
 # the phone's campaigns in the same order (date, then id as a number, a missing
 # one oldest, then the LATER stored row as the OLDER step -- so the summary's
-# latest campaign is the last step). days_since_* count from `as_of`.
+# latest campaign is the last step). days_since_* count from `as_of`, and a
+# `history_days` window holds the campaigns dated within that many days of it.
 # Vectorized over the group index: one radix sort, then tabulate() and a
 # last-row-per-group pick, so a million-phone sample takes well under a second.
-.disposition_history_collapse <- function(d, as_of, undeliverable_codes) {
+.disposition_history_collapse <- function(d, as_of, undeliverable_codes, history_days = NULL) {
   code <- .disposition_row_codes(d, undeliverable_codes)
   # A timestamp-stored disposition_date reads as POSIXct; the day count and the
   # order both want the date, as the sequence readers' CAST(... AS DATE).
@@ -374,7 +410,12 @@
   segment[replies > 0L] <- "replied"
   segment[completes == 1L] <- "completer_1"
   segment[completes >= 2L] <- "completer_2_plus"
-  data.frame(
+  # a stored flag, row by row in step order (the rollup defaults a missing
+  # refused / ineligible column to 0)
+  flagged <- function(name) (d[[name]][o] == 1) %in% TRUE
+  is_refused <- flagged("refused")
+  is_terminated <- flagged("terminated")
+  out <- data.frame(
     phone = phone[first_pos],
     prior_completes = completes,
     prior_replies = replies,
@@ -386,19 +427,33 @@
     days_since_reply = reply$days,
     days_since_complete = complete$days,
     days_since_undeliverable = undeliverable$days,
+    prior_refused = tabulate(g[is_refused], nbins = n_groups),
+    prior_terminated = tabulate(g[is_terminated], nbins = n_groups),
+    prior_ineligible = tabulate(g[flagged("ineligible")], nbins = n_groups),
+    days_since_refused = since(is_refused)$days,
+    days_since_terminated = since(is_terminated)$days,
     stringsAsFactors = FALSE
   )
+  age <- as.numeric(as_of - date)
+  for (days in history_days) {
+    within <- !is.na(age) & age <= days
+    counted <- list(within, within & is_complete, within & is_reply, within & is_refused,
+                    within & is_terminated)
+    names(counted) <- .disposition_history_day_cols(days)
+    for (col in names(counted)) out[[col]] <- tabulate(g[counted[[col]]], nbins = n_groups)
+  }
+  out
 }
 
 # Append the history block to a per-phone summary: a phone with no (filtered)
 # campaigns is at its first contact (counts 0, segment `first_contact`, every
 # recency column NA), the step-1 row of disposition_steps().
-.disposition_history_append <- function(summ, d, as_of, undeliverable_codes) {
+.disposition_history_append <- function(summ, d, as_of, undeliverable_codes, history_days = NULL) {
   n <- nrow(summ)
-  h <- if (nrow(d) > 0L) .disposition_history_collapse(d, as_of, undeliverable_codes)
+  h <- if (nrow(d) > 0L) .disposition_history_collapse(d, as_of, undeliverable_codes, history_days)
   idx <- if (is.null(h)) rep(NA_integer_, n) else match(summ$phone, h$phone)
   absent <- is.na(idx)
-  for (col in .DISPOSITION_HISTORY_COLS) {
+  for (col in c(.DISPOSITION_HISTORY_COLS, .disposition_history_day_cols(history_days))) {
     v <- if (is.null(h)) rep(NA_integer_, n) else h[[col]][idx]
     if (col == "history_segment") {
       v[absent] <- "first_contact"
@@ -939,10 +994,11 @@
     missing <- setdiff(req, summ$phone)
     if (length(missing) > 0L) summ <- rbind(summ, .disposition_never_contacted(missing))
   }
-  # `history`: list(as_of, undeliverable_codes) -> the per-phone history block
+  # `history`: list(as_of, undeliverable_codes, days) -> the per-phone history block
   # (disposition_screen(columns = "history")), over the same filtered rows.
   if (!is.null(history)) {
-    summ <- .disposition_history_append(summ, d, history$as_of, history$undeliverable_codes)
+    summ <- .disposition_history_append(summ, d, history$as_of, history$undeliverable_codes,
+                                        history$days)
   }
   if (!is.null(statuses)) {
     summ <- summ[summ$latest_disposition %in% as.character(statuses), ,
@@ -1234,7 +1290,14 @@ disposition_records <- function(dataset, phones = NULL, campaign_ids = NULL,
 #' it was the latest campaign) and \code{days_since_reply} /
 #' \code{days_since_complete} / \code{days_since_undeliverable} (\code{as_of}
 #' minus that campaign's \code{disposition_date}), \code{NA} until the event has
-#' happened. They are the columns \code{\link{disposition_steps}(columns =
+#' happened. The block also counts the campaigns by stored flag, whatever their
+#' label (\code{prior_refused}, \code{prior_terminated},
+#' \code{prior_ineligible}, with \code{days_since_refused} and
+#' \code{days_since_terminated}), and \code{history_days} adds the counts of
+#' the campaigns dated within that many days of \code{as_of}
+#' (\code{prior_sends_<d>d}, \code{prior_completes_<d>d},
+#' \code{prior_replies_<d>d}, \code{prior_refused_<d>d},
+#' \code{prior_terminated_<d>d}). They are the columns \code{\link{disposition_steps}(columns =
 #' "history")} carries per step, with the same names and definitions, computed
 #' here as of the campaign that would come next, so a rule measured on the steps
 #' table applies to a sample unchanged. A common rule drops
@@ -1264,6 +1327,10 @@ disposition_records <- function(dataset, phones = NULL, campaign_ids = NULL,
 #'   \code{undeliverable} in the history block, as in
 #'   \code{\link{disposition_steps}}; \code{NULL} treats every no-reply row as a
 #'   plain non-response. Only read with \code{"history"}.
+#' @param history_days Optional whole numbers of days, e.g. \code{c(120, 240)}:
+#'   with \code{"history"} in \code{columns}, adds the counts of the number's
+#'   campaigns dated within each window before \code{as_of}, as in
+#'   \code{\link{disposition_steps}}. A campaign without a date is in no window.
 #' @return \code{sample} with the \code{\link{disposition_summary}} columns
 #'   appended (see there for their meaning and order): \code{n_campaigns},
 #'   \code{campaigns}, \code{n_engaged}, \code{n_opted_in}, \code{n_completed},
@@ -1282,8 +1349,12 @@ disposition_records <- function(dataset, phones = NULL, campaign_ids = NULL,
 #'   \code{history_segment}, \code{steps_since_reply},
 #'   \code{steps_since_complete}, \code{steps_since_undeliverable},
 #'   \code{days_since_reply}, \code{days_since_complete},
-#'   \code{days_since_undeliverable} follows (a never-contacted phone: counts
-#'   \code{0}, \code{first_contact}, recency \code{NA}); with
+#'   \code{days_since_undeliverable}, \code{prior_refused},
+#'   \code{prior_terminated}, \code{prior_ineligible},
+#'   \code{days_since_refused}, \code{days_since_terminated}, then the five
+#'   \code{prior_*_<d>d} columns of each \code{history_days} window, follows
+#'   (a never-contacted phone: counts \code{0}, \code{first_contact}, recency
+#'   \code{NA}); with
 #'   \code{columns = "history"} alone it is the only block.
 #' @section Memory:
 #' With the \pkg{duckdb} package installed (Suggests; used automatically), the
@@ -1337,6 +1408,12 @@ disposition_records <- function(dataset, phones = NULL, campaign_ids = NULL,
 #' subset(cleaned, !((n_completed > 0 | n_web_complete > 0) %in% TRUE |
 #'   (n_terminated > 0 | n_refused > 0 | n_ineligible > 0) %in% TRUE))
 #'
+#' # a rule on a recent window: skip numbers terminated twice or more in the
+#' # last 120 days
+#' cleaned <- disposition_screen(my_sample, dataset, columns = "history",
+#'                               history_days = 120)
+#' subset(cleaned, !(prior_terminated_120d >= 2) %in% TRUE)
+#'
 #' # the history rule: skip numbers that never answered three or more campaigns
 #' # or were rejected by the carrier in the last two years, then send the
 #' # completers first
@@ -1351,7 +1428,8 @@ disposition_screen <- function(sample, dataset, phone_col = "phone",
                                campaign_ids = NULL, date_from = NULL,
                                date_to = NULL, columns = "summary",
                                as_of = Sys.Date(),
-                               undeliverable_codes = .DISPOSITION_UNDELIVERABLE_CODES) {
+                               undeliverable_codes = .DISPOSITION_UNDELIVERABLE_CODES,
+                               history_days = NULL) {
   fn <- "disposition_screen"
   check_data_frame(sample, "sample", fn = fn)
   if (!is.character(phone_col) || length(phone_col) != 1L ||
@@ -1366,13 +1444,17 @@ disposition_screen <- function(sample, dataset, phone_col = "phone",
                       paste0("\"", .DISPOSITION_SCREEN_GROUPS, "\"", collapse = ", "),
                       .not_got(columns)), fn = fn)
   }
+  history_days <- .disposition_check_history_days(history_days, columns, fn)
   history <- if ("history" %in% columns) {
     if (is.null(as_of)) stop_s160("`as_of` must be a single date (a Date or \"YYYY-MM-DD\"), not NULL.", fn = fn)
     list(as_of = .disposition_date_bound(as_of, "as_of", fn),
-         undeliverable_codes = .disposition_check_terminal_codes(undeliverable_codes, fn))
+         undeliverable_codes = .disposition_check_terminal_codes(undeliverable_codes, fn),
+         days = history_days)
   }
   disposition_cols <- c(if ("summary" %in% columns) setdiff(.DISPOSITION_SUMMARY_COLS, "phone"),
-                        if (!is.null(history)) .DISPOSITION_HISTORY_COLS)
+                        if (!is.null(history)) {
+                          c(.DISPOSITION_HISTORY_COLS, .disposition_history_day_cols(history_days))
+                        })
   clash <- intersect(disposition_cols, names(sample))
   if (length(clash) > 0L) {
     stop_s160(sprintf(paste0("`sample` already has disposition column(s) %s; ",
