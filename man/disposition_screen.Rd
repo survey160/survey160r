@@ -44,10 +44,10 @@ plain non-response. Only read with \code{"history"}.}
 \item{history_days}{Optional whole numbers of days, e.g. \code{c(120, 240)}:
 with \code{"history"} in \code{columns}, adds the counts of the number's
 campaigns dated within each window before \code{as_of}, as in
-\code{\link{disposition_steps}}. A campaign without a date is in no window.
-Like the rest of the block, a window reads every campaign in scope: with
-an \code{as_of} in the past, pass the same date as \code{date_to} so later
-campaigns are not counted.}
+\code{\link{disposition_steps}}. A campaign without a date, or dated after
+\code{as_of}, is in no window. The rest of the block reads every campaign
+in scope: with an \code{as_of} in the past, pass the same date as
+\code{date_to} so its counts leave later campaigns out too.}
 }
 \value{
 \code{sample} with the \code{\link{disposition_summary}} columns

@@ -12,7 +12,7 @@
   each number of days `d` it adds `prior_sends_<d>d`, `prior_completes_<d>d`,
   `prior_replies_<d>d`, `prior_refused_<d>d` and `prior_terminated_<d>d`, the
   earlier campaigns dated at most `d` days before the step (steps) or before
-  `as_of` (screen). It answers "two or more terminated in the last four
+  `as_of` (screen; a campaign dated after `as_of` is in no window). It answers "two or more terminated in the last four
   months" or "completed in the last eight months" for a campaign's numbers or
   a new sample in one call.
 * The existing history columns are unchanged; the new ones follow them.

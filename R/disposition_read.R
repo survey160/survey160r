@@ -363,7 +363,8 @@
 # the phone's campaigns in the same order (date, then id as a number, a missing
 # one oldest, then the LATER stored row as the OLDER step -- so the summary's
 # latest campaign is the last step). days_since_* count from `as_of`, and a
-# `history_days` window holds the campaigns dated within that many days of it.
+# `history_days` window holds the campaigns dated within that many days before
+# it (none dated after it).
 # Vectorized over the group index: one radix sort, then tabulate() and a
 # last-row-per-group pick, so a million-phone sample takes well under a second.
 .disposition_history_collapse <- function(d, as_of, undeliverable_codes, history_days = NULL) {
@@ -436,7 +437,8 @@
   )
   age <- as.numeric(as_of - date)
   for (days in history_days) {
-    within <- !is.na(age) & age <= days
+    # a campaign dated after `as_of` (a past `as_of`) is in no window
+    within <- !is.na(age) & age >= 0 & age <= days
     counted <- list(within, within & is_complete, within & is_reply, within & is_refused,
                     within & is_terminated)
     names(counted) <- .disposition_history_day_cols(days)
@@ -1330,10 +1332,10 @@ disposition_records <- function(dataset, phones = NULL, campaign_ids = NULL,
 #' @param history_days Optional whole numbers of days, e.g. \code{c(120, 240)}:
 #'   with \code{"history"} in \code{columns}, adds the counts of the number's
 #'   campaigns dated within each window before \code{as_of}, as in
-#'   \code{\link{disposition_steps}}. A campaign without a date is in no window.
-#'   Like the rest of the block, a window reads every campaign in scope: with
-#'   an \code{as_of} in the past, pass the same date as \code{date_to} so later
-#'   campaigns are not counted.
+#'   \code{\link{disposition_steps}}. A campaign without a date, or dated after
+#'   \code{as_of}, is in no window. The rest of the block reads every campaign
+#'   in scope: with an \code{as_of} in the past, pass the same date as
+#'   \code{date_to} so its counts leave later campaigns out too.
 #' @return \code{sample} with the \code{\link{disposition_summary}} columns
 #'   appended (see there for their meaning and order): \code{n_campaigns},
 #'   \code{campaigns}, \code{n_engaged}, \code{n_opted_in}, \code{n_completed},

@@ -652,6 +652,18 @@ test_that("the history block counts the stored flags and the `history_days` wind
     expect_identical(screened[[col]], steps[[col]], info = col)
   }
 
+  # a past `as_of`: a campaign dated after it is in no window (the day itself
+  # and the window's last day are), and the all-time counts still read it
+  past <- disposition_screen(sample, p, columns = "history", as_of = "2026-01-01",
+                             history_days = c(1, 30))
+  expect_identical(past$prior_sends_1d, c(1L, 2L, 0L, NA))
+  expect_identical(past$prior_sends_30d, c(1L, 2L, 0L, NA))
+  expect_identical(past$prior_terminated_30d, c(1L, 1L, 0L, NA))
+  expect_identical(past$prior_terminated, out$prior_terminated)
+  edge <- disposition_screen(sample, p, columns = "history", as_of = "2026-01-31",
+                             history_days = 30)
+  expect_identical(edge$prior_sends_30d, c(1L, 3L, 0L, NA))
+
   # a file without the optional flags; a clash with a window column; the checks
   lean <- rows
   lean$refused <- lean$ineligible <- NULL
