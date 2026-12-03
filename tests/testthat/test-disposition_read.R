@@ -612,3 +612,73 @@ test_that("disposition_screen validates the history arguments", {
   expect_error(disposition_screen(clash, p, columns = "history"), "already has")
   expect_s3_class(disposition_screen(clash, p), "data.frame")   # only the requested block clashes
 })
+
+test_that("the history block counts the stored flags and the `history_days` windows", {
+  skip_if_no_sequence()
+  rows <- rbind(sequence_records(),
+                .sequence_row("2015550107", 1L, NA, engaged = 1L, terminated = 1L),
+                .sequence_row("2015550107", 2L, "2026-01-01", engaged = 1L, refused = 1L, terminated = 1L),
+                .sequence_row("2015550107", 3L, "2026-01-01", engaged = 1L, opted_in = 1L, completed = 1L),
+                .sequence_row("2015550107", 4L, "2026-01-31", engaged = 1L))
+  p <- write_sequence_parquet(rows)
+  sample <- data.frame(phone = c("2015550105", "2015550107", "2015559999", ""),
+                       stringsAsFactors = FALSE)
+  out <- disposition_screen(sample, p, columns = "history", as_of = "2026-04-11",
+                            history_days = c(30, 100))
+  expect_identical(setdiff(names(out), "phone"),
+                   c(.DISPOSITION_HISTORY_COLS, .disposition_history_day_cols(30L),
+                     .disposition_history_day_cols(100L)))
+  expect_identical(out$prior_refused, c(1L, 1L, 0L, NA))
+  expect_identical(out$prior_terminated, c(2L, 2L, 0L, NA))
+  expect_identical(out$prior_ineligible, c(1L, 0L, 0L, NA))
+  expect_identical(out$days_since_refused, c(100L, 100L, NA, NA))
+  expect_identical(out$days_since_terminated, c(69L, 100L, NA, NA))
+  expect_identical(out$prior_sends_30d, c(0L, 0L, 0L, NA))
+  expect_identical(out$prior_sends_100d, c(2L, 3L, 0L, NA))
+  expect_identical(out$prior_completes_100d, c(0L, 1L, 0L, NA))
+  expect_identical(out$prior_replies_100d, c(2L, 3L, 0L, NA))
+  expect_identical(out$prior_refused_100d, c(1L, 1L, 0L, NA))
+  expect_identical(out$prior_terminated_100d, c(2L, 1L, 0L, NA))
+
+  # the block is what a send on `as_of` would carry in disposition_steps()
+  phones <- unique(.normalize_phone(rows$phone))
+  nxt <- do.call(rbind, lapply(phones, function(ph) .sequence_row(ph, 99L, "2026-04-11")))
+  steps <- collect_sorted(disposition_steps(write_sequence_parquet(rbind(rows, nxt)),
+                                            columns = "history", history_days = c(30, 100)))
+  steps <- steps[steps$campaign_id == 99L, ]
+  screened <- disposition_screen(data.frame(phone = steps$phone), p, columns = "history",
+                                 as_of = "2026-04-11", history_days = c(30, 100))
+  for (col in setdiff(names(screened), "phone")) {
+    expect_identical(screened[[col]], steps[[col]], info = col)
+  }
+
+  # a past `as_of`: a campaign dated after it is in no window (the day itself
+  # and the window's last day are), and the all-time counts still read it
+  past <- disposition_screen(sample, p, columns = "history", as_of = "2026-01-01",
+                             history_days = c(1, 30))
+  expect_identical(past$prior_sends_1d, c(1L, 2L, 0L, NA))
+  expect_identical(past$prior_sends_30d, c(1L, 2L, 0L, NA))
+  expect_identical(past$prior_terminated_30d, c(1L, 1L, 0L, NA))
+  expect_identical(past$prior_terminated, out$prior_terminated)
+  edge <- disposition_screen(sample, p, columns = "history", as_of = "2026-01-31",
+                             history_days = 30)
+  expect_identical(edge$prior_sends_30d, c(1L, 3L, 0L, NA))
+
+  # a file without the optional flags; a clash with a window column; the checks
+  lean <- rows
+  lean$refused <- lean$ineligible <- NULL
+  out2 <- disposition_screen(sample, write_sequence_parquet(lean), columns = "history",
+                             as_of = "2026-04-11", history_days = 100)
+  expect_identical(out2$prior_refused, c(0L, 0L, 0L, NA))
+  expect_identical(out2$prior_ineligible, c(0L, 0L, 0L, NA))
+  expect_true(all(is.na(out2$days_since_refused)))
+  expect_identical(out2$prior_refused_100d, c(0L, 0L, 0L, NA))
+  expect_identical(out2$prior_terminated_100d, c(2L, 1L, 0L, NA))
+  expect_error(disposition_screen(data.frame(phone = "2015550105", prior_sends_30d = 1L), p,
+                                  columns = "history", history_days = 30),
+               "already has disposition column\\(s\\) prior_sends_30d", class = "s160_error")
+  expect_error(disposition_screen(sample, p, history_days = 30),
+               "`history_days` adds to the history columns", class = "s160_error")
+  expect_error(disposition_screen(sample, p, columns = "history", history_days = -1),
+               "`history_days` must be NULL or distinct whole numbers", class = "s160_error")
+})

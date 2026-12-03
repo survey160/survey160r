@@ -380,7 +380,7 @@
               "UINTEGER", "UBIGINT", "FLOAT", "DOUBLE") || startsWith(type, "DECIMAL")
 }
 
-.disposition_sequence_window <- function(source) {
+.disposition_sequence_window <- function(source, days = NULL) {
   id_order <- if (.disposition_numeric_type(source$types[["campaign_id"]])) {
     "campaign_id ASC NULLS FIRST"
   } else {
@@ -391,7 +391,14 @@
   order_by <- paste("PARTITION BY phone ORDER BY disposition_date ASC NULLS FIRST,", id_order,
                     ", s160_row DESC ROWS BETWEEN UNBOUNDED PRECEDING AND")
   # w: the history up to and including this step; w_prior: the steps before it
-  paste0("WINDOW w AS (", order_by, " CURRENT ROW), w_prior AS (", order_by, " 1 PRECEDING)")
+  # w_old_<d>: the rows dated more than <d> days before this one (`history_days`).
+  # A range over the date alone, so the order of same-day steps does not matter;
+  # rows without a date sort first and are always in it.
+  old <- sprintf(paste0(", w_old_%1$d AS (PARTITION BY phone ORDER BY disposition_date ASC NULLS FIRST ",
+                        "RANGE BETWEEN UNBOUNDED PRECEDING AND INTERVAL %2$d DAY PRECEDING)"),
+                 days, days + 1L)
+  paste0("WINDOW w AS (", order_by, " CURRENT ROW), w_prior AS (", order_by, " 1 PRECEDING)",
+         paste(old, collapse = ""))
 }
 
 # The campaign / date scope as row predicates, applied to the base rows BEFORE

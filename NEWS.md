@@ -1,5 +1,22 @@
 # survey160r (development version)
 
+## New: history by stored flag and by time window (0.93.0)
+
+* `disposition_steps(columns = "history")` and
+  `disposition_screen(columns = "history")` also count a number's earlier
+  campaigns by stored flag, whatever the label of the row: `prior_refused`,
+  `prior_terminated`, `prior_ineligible`, with `days_since_refused` and
+  `days_since_terminated`. A row that is both terminated and refused has one
+  label (`refused`) and counts in both.
+* New argument `history_days` on both, e.g. `history_days = c(120, 240)`: for
+  each number of days `d` it adds `prior_sends_<d>d`, `prior_completes_<d>d`,
+  `prior_replies_<d>d`, `prior_refused_<d>d` and `prior_terminated_<d>d`, the
+  earlier campaigns dated at most `d` days before the step (steps) or before
+  `as_of` (screen; a campaign dated after `as_of` is in no window). It answers "two or more terminated in the last four
+  months" or "completed in the last eight months" for a campaign's numbers or
+  a new sample in one call.
+* The existing history columns are unchanged; the new ones follow them.
+
 ## New: fleet latency rollup and consistency fixes (0.92.0)
 
 * New `campaign_metrics_latency()`: rolls the recipient-latency cells of the

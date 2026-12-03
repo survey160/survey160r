@@ -68,7 +68,7 @@
 # history path is also built when only run_length or a pattern needs it.
 # `prior_counts` is an internal group (the completion model's): the history
 # group's running counts without its three last-date windows.
-.disposition_step_windows <- function(groups, need_path) {
+.disposition_step_windows <- function(groups, need_path, flags = character(0), days = NULL) {
   in_codes <- function(codes) {
     sprintf("CAST(sum(CAST(s160_code IN (%s) AS INTEGER)) OVER w AS INTEGER)",
             paste0("'", codes, "'", collapse = ", "))
@@ -98,9 +98,40 @@
     if ("history" %in% groups) {
       c(last_date(c("E", "O", "T", "I", "R", "C", "W"), "s160_last_reply_date"),
         last_date(c("C", "W"), "s160_last_complete_date"),
-        last_date("X", "s160_last_undeliverable_date"))
+        last_date("X", "s160_last_undeliverable_date"),
+        .disposition_flag_windows(flags), .disposition_day_windows(flags, days))
     },
     if (need_path) "string_agg(s160_code, '') OVER w AS path_so_far")
+}
+
+# The stored flags of .DISPOSITION_HISTORY_FLAGS the file has, as quoted
+# identifiers named by the flag (refused / ineligible are optional columns).
+.disposition_history_flags <- function(con, cols) {
+  found <- intersect(.DISPOSITION_HISTORY_FLAGS, cols)
+  stats::setNames(as.character(.disposition_quote(con, found)), found)
+}
+
+# Per stored flag: how many earlier steps have it, and the date of the last one.
+.disposition_flag_windows <- function(flags) {
+  if (length(flags) == 0L) return(NULL)
+  c(sprintf(paste0("CAST(coalesce(sum(CAST(%s = 1 AS INTEGER)) OVER w_prior, 0) AS INTEGER) ",
+                   "AS s160_prior_%s"), flags, names(flags)),
+    sprintf("max(CASE WHEN %s = 1 THEN disposition_date END) OVER w_prior AS s160_last_%s_date",
+            flags, names(flags)))
+}
+
+# Per `history_days` window: what the rows dated MORE than that many days before
+# this step count (w_old_<d>, see .disposition_sequence_window()). The select
+# subtracts them from the counts over every earlier step.
+.disposition_day_windows <- function(flags, days) {
+  term <- c(sends = "count(*)",
+            completes = "sum(CAST(s160_code IN ('C', 'W') AS INTEGER))",
+            replies = "sum(CAST(s160_code NOT IN ('N', 'X') AS INTEGER))",
+            stats::setNames(sprintf("sum(CAST(%s = 1 AS INTEGER))", flags), names(flags)))
+  term <- term[intersect(.DISPOSITION_WINDOW_COUNTS, names(term))]
+  unlist(lapply(days, function(d) {
+    sprintf("coalesce(%s OVER w_old_%d, 0) AS s160_old_%s_%d", term, d, names(term), d)
+  }), use.names = FALSE)
 }
 
 # The history group: what came BEFORE this step (prior_* exclude it), the
@@ -113,7 +144,7 @@
 # before this step (path_so_far minus its last letter): rtrim() strips them, and
 # an empty remainder means the event never happened (NULL). The days_since_*
 # columns subtract the last such step's date (a w_prior window max).
-.disposition_step_history_sql <- function() {
+.disposition_step_history_sql <- function(flags = character(0), days = NULL) {
   comp  <- "(s160_comp_sf - CAST(s160_code IN ('C', 'W') AS INTEGER))"
   reply <- "(s160_reply_sf - CAST(s160_code NOT IN ('N', 'X') AS INTEGER))"
   unans <- sprintf("(step - 1 - %s)", reply)
@@ -125,6 +156,22 @@
   }
   days_since <- function(col, name) {
     sprintf("CAST(disposition_date - %s AS INTEGER) AS %s", col, name)
+  }
+  # a flag the file does not have was never set: count 0, no last date
+  has <- function(flag) flag %in% names(flags)
+  prior_flag <- function(flag) if (has(flag)) paste0("s160_prior_", flag) else "0"
+  since_flag <- function(flag) {
+    if (has(flag)) return(days_since(sprintf("s160_last_%s_date", flag), paste0("days_since_", flag)))
+    sprintf("CAST(NULL AS INTEGER) AS days_since_%s", flag)
+  }
+  # every earlier step, per window count; the window drops the older ones
+  prior_all <- c(sends = "(step - 1)", completes = comp, replies = reply,
+                 refused = prior_flag("refused"), terminated = prior_flag("terminated"))
+  in_window <- function(d) {
+    old <- ifelse(names(prior_all) %in% c("sends", "completes", "replies") | has(names(prior_all)),
+                  sprintf("s160_old_%s_%d", names(prior_all), d), "0")
+    sprintf("CASE WHEN disposition_date IS NOT NULL THEN CAST(%s - %s AS INTEGER) END AS %s",
+            prior_all, old, .disposition_history_day_cols(d))
   }
   c(sprintf("CAST(%s AS INTEGER) AS prior_completes", comp),
     sprintf("CAST(%s AS INTEGER) AS prior_replies", reply),
@@ -139,7 +186,11 @@
     steps_since("NEOTIRCW", "steps_since_undeliverable"),
     days_since("s160_last_reply_date", "days_since_reply"),
     days_since("s160_last_complete_date", "days_since_complete"),
-    days_since("s160_last_undeliverable_date", "days_since_undeliverable"))
+    days_since("s160_last_undeliverable_date", "days_since_undeliverable"),
+    sprintf("CAST(%s AS INTEGER) AS prior_%s", vapply(.DISPOSITION_HISTORY_FLAGS, prior_flag, ""),
+            .DISPOSITION_HISTORY_FLAGS),
+    since_flag("refused"), since_flag("terminated"),
+    unlist(lapply(days, in_window)))
 }
 
 # neighbor_columns: stored columns whose previous / next campaign value is
@@ -192,7 +243,8 @@
 # run length is read off the history path -- its trailing run of the current
 # letter -- so it shares the one window sort (a separate (phone, label)
 # partition, the classic gaps-and-islands form, cost ~4x more on prod).
-.disposition_step_select <- function(con, cols, groups, pattern_re, neighbor_columns = NULL) {
+.disposition_step_select <- function(con, cols, groups, pattern_re, neighbor_columns = NULL,
+                                     history_days = NULL) {
   q <- function(x) .disposition_quote(con, x)
   stored <- setdiff(cols, c("phone", "campaign_id", "disposition_date"))
   c("phone", "campaign_id", "disposition_date", "step", "n_campaigns",
@@ -211,7 +263,9 @@
       "CAST(length(path_so_far) - length(rtrim(path_so_far, s160_code)) AS INTEGER) AS run_length"
     },
     if ("path_so_far" %in% groups) "path_so_far",
-    if ("history" %in% groups) .disposition_step_history_sql(),
+    if ("history" %in% groups) {
+      .disposition_step_history_sql(.disposition_history_flags(con, cols), history_days)
+    },
     if ("context" %in% groups) paste(.disposition_context_sql(), "AS context"),
     if (!is.null(pattern_re)) {
       paste0("regexp_matches(path_so_far, ", DBI::dbQuoteString(con, pattern_re),
@@ -277,6 +331,25 @@
 #' \code{days_since_complete}, \code{days_since_undeliverable} (this step's
 #' \code{disposition_date} minus that campaign's). All \code{NA} until the
 #' event has happened.
+#'
+#' \strong{Stored flags.} A row has one label but can carry several flags: a
+#' number that stops a survey after refusing is \code{terminated} and
+#' \code{refused}, and its label is \code{refused}. The history group therefore
+#' also counts the earlier campaigns by stored flag, whatever their label:
+#' \code{prior_refused}, \code{prior_terminated}, \code{prior_ineligible},
+#' with \code{days_since_refused} and \code{days_since_terminated} (\code{NA}
+#' until one is dated). A flag the dataset does not store counts \code{0}.
+#'
+#' \strong{Windows.} \code{history_days} adds the same counts over a recent
+#' window: for each number of days \code{d}, \code{prior_sends_<d>d},
+#' \code{prior_completes_<d>d}, \code{prior_replies_<d>d},
+#' \code{prior_refused_<d>d} and \code{prior_terminated_<d>d} count the
+#' earlier campaigns whose \code{disposition_date} is at most \code{d} days
+#' before this step's (\code{history_days = c(120, 240)} for about four and
+#' eight months). Completes and replies follow the label, as
+#' \code{prior_completes} and \code{prior_replies} do; refused and terminated
+#' follow the stored flag. An earlier campaign of the same date counts; one
+#' without a date is in no window; a step without a date has \code{NA}.
 #'
 #' \strong{Context.} With \code{columns = "context"} each row carries
 #' \code{context}: the phone's previous three outcomes, newest first, as three
@@ -346,8 +419,8 @@
 #'   counting this step), \code{"run_length"} (how many steps in a row, ending
 #'   here, have this label), \code{"path_so_far"} (the history as letters,
 #'   ending with this step) and \code{"history"} (\code{prior_*} counts, the
-#'   \code{history_segment}, and the \code{steps_since_*} / \code{days_since_*}
-#'   recency columns; see below) and \code{"context"} (the previous three
+#'   \code{history_segment}, the \code{steps_since_*} / \code{days_since_*}
+#'   recency columns and the counts by stored flag; see below) and \code{"context"} (the previous three
 #'   outcomes, newest first, in the coarse letters; see below). The default is
 #'   the first four; \code{"history"} and \code{"context"} are opt-in. Each costs
 #'   a few seconds on the full projection.
@@ -358,6 +431,10 @@
 #'   (\code{NA} at the ends). Compare them with \pkg{dplyr} --
 #'   \code{tracker_topic == next_tracker_topic} is \code{NA} when either side
 #'   is unknown. Each column costs ~3 s on the full projection.
+#' @param history_days Optional whole numbers of days, e.g. \code{c(120, 240)}:
+#'   with \code{"history"} in \code{columns}, adds the counts of earlier
+#'   campaigns within each window (see Windows). Each window is one more pass
+#'   over the rows.
 #' @param pattern Optional sequence pattern (see \code{\link{disposition_paths}}
 #'   for the syntax); adds \code{history_matched}: whether the history up to and
 #'   including this step matches. Use a \code{$} anchor for "history ends with",
@@ -381,6 +458,7 @@
 #'   \code{pattern}), then every other stored column (funnel flags,
 #'   \code{survey_mode}, \code{carrier}, \code{error}, \code{tracker_*}, ...).
 #' @seealso \code{\link{disposition_paths}} (one row per phone),
+#'   \code{\link{disposition_screen}} (the same history columns for a sample),
 #'   \code{\link{disposition_summary}} (per-phone counts),
 #'   \code{\link{disposition_records}} (the stored rows),
 #'   \code{\link{disposition_periods}} (one row per number and period)
@@ -389,6 +467,16 @@
 #' library(dplyr)
 #' dataset <- disposition_pull()
 #' steps <- disposition_steps(dataset, sample_frac = 0.1)
+#'
+#' # One campaign's numbers: the share terminated twice or more in the 120 days
+#' # before their send, and the share that completed in the 240 days before it.
+#' # Read every campaign, then keep the one
+#' disposition_steps(dataset, columns = "history", history_days = c(120, 240)) |>
+#'   filter(campaign_id == 101) |>
+#'   summarise(numbers = n(),
+#'             terminated_twice = mean(as.integer(prior_terminated_120d >= 2), na.rm = TRUE),
+#'             completed = mean(as.integer(prior_completes_240d >= 1), na.rm = TRUE)) |>
+#'   collect()
 #'
 #' # Completion of sends in 2026 by what the number did before: read every
 #' # campaign (the history spans 2021+), then keep the 2026 rows
@@ -436,7 +524,7 @@ disposition_steps <- function(dataset, phones = NULL, sample_frac = NULL,
                               pattern = NULL,
                               terminal = c("raw", "engaged"),
                               undeliverable_codes = .DISPOSITION_UNDELIVERABLE_CODES,
-                              neighbor_columns = NULL) {
+                              neighbor_columns = NULL, history_days = NULL) {
   fn <- "disposition_steps"
   terminal <- match.arg(terminal)
   .disposition_lazy_check(fn)
@@ -449,6 +537,7 @@ disposition_steps <- function(dataset, phones = NULL, sample_frac = NULL,
   pattern_re <- if (!is.null(pattern)) .disposition_pattern_compile(pattern, fn)
   codes <- .disposition_check_terminal_codes(undeliverable_codes, fn)
   sample_frac <- .disposition_check_sample_frac(sample_frac, fn)
+  history_days <- .disposition_check_history_days(history_days, columns, fn)
   phones <- .disposition_request_phones(phones)
 
   con <- .disposition_lazy_con()
@@ -456,9 +545,10 @@ disposition_steps <- function(dataset, phones = NULL, sample_frac = NULL,
   neighbor_columns <- .disposition_check_neighbors(neighbor_columns, source$cols, columns, fn)
   scope <- .disposition_scope_filters(con, source, campaign_ids, date_from, date_to, fn)
   windowed <- .disposition_steps_windowed_sql(con, source, phones, sample_frac, columns, terminal,
-                                              codes, scope, !is.null(pattern_re), neighbor_columns)
+                                              codes, scope, !is.null(pattern_re), neighbor_columns,
+                                              history_days)
   sql <- paste0("SELECT ", paste(.disposition_step_select(con, source$cols, columns, pattern_re,
-                                                         neighbor_columns),
+                                                         neighbor_columns, history_days),
                                  collapse = ", "),
                 " FROM (", windowed, ")")
   dplyr::tbl(con, dbplyr::sql(sql))
@@ -471,13 +561,14 @@ disposition_steps <- function(dataset, phones = NULL, sample_frac = NULL,
 # history features, so both read one definition of a phone's history.
 .disposition_steps_windowed_sql <- function(con, source, phones, sample_frac, columns, terminal,
                                             codes, pre, need_pattern = FALSE,
-                                            neighbor_columns = NULL) {
+                                            neighbor_columns = NULL, history_days = NULL) {
   base <- .disposition_base_sql(con, source, phones, sample_frac,
                                 .disposition_label_sql(con, source, terminal, codes), pre = pre)
   need_path <- any(c("run_length", "path_so_far", "history", "context") %in% columns) ||
     need_pattern
-  paste0("SELECT *, ", paste(c(.disposition_step_windows(columns, need_path),
+  flags <- .disposition_history_flags(con, source$cols)
+  paste0("SELECT *, ", paste(c(.disposition_step_windows(columns, need_path, flags, history_days),
                                .disposition_neighbor_windows(con, neighbor_columns)),
                              collapse = ", "),
-         " FROM (", base, ") ", .disposition_sequence_window(source))
+         " FROM (", base, ") ", .disposition_sequence_window(source, history_days))
 }

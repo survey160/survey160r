@@ -15,7 +15,8 @@ disposition_steps(
   pattern = NULL,
   terminal = c("raw", "engaged"),
   undeliverable_codes = .DISPOSITION_UNDELIVERABLE_CODES,
-  neighbor_columns = NULL
+  neighbor_columns = NULL,
+  history_days = NULL
 )
 }
 \arguments{
@@ -51,8 +52,8 @@ January 31): only campaigns in range are read, so the history starts at
 counting this step), \code{"run_length"} (how many steps in a row, ending
 here, have this label), \code{"path_so_far"} (the history as letters,
 ending with this step) and \code{"history"} (\code{prior_*} counts, the
-\code{history_segment}, and the \code{steps_since_*} / \code{days_since_*}
-recency columns; see below) and \code{"context"} (the previous three
+\code{history_segment}, the \code{steps_since_*} / \code{days_since_*}
+recency columns and the counts by stored flag; see below) and \code{"context"} (the previous three
 outcomes, newest first, in the coarse letters; see below). The default is
 the first four; \code{"history"} and \code{"context"} are opt-in. Each costs
 a few seconds on the full projection.}
@@ -81,6 +82,11 @@ than \code{phone}, \code{campaign_id} and \code{disposition_date}, e.g.
 (\code{NA} at the ends). Compare them with \pkg{dplyr} --
 \code{tracker_topic == next_tracker_topic} is \code{NA} when either side
 is unknown. Each column costs ~3 s on the full projection.}
+
+\item{history_days}{Optional whole numbers of days, e.g. \code{c(120, 240)}:
+with \code{"history"} in \code{columns}, adds the counts of earlier
+campaigns within each window (see Windows). Each window is one more pass
+over the rows.}
 }
 \value{
 A lazy \pkg{dbplyr} table, one row per \code{(phone, campaign_id)}:
@@ -150,6 +156,25 @@ campaigns since the last reply / complete / undeliverable before this one;
 \code{disposition_date} minus that campaign's). All \code{NA} until the
 event has happened.
 
+\strong{Stored flags.} A row has one label but can carry several flags: a
+number that stops a survey after refusing is \code{terminated} and
+\code{refused}, and its label is \code{refused}. The history group therefore
+also counts the earlier campaigns by stored flag, whatever their label:
+\code{prior_refused}, \code{prior_terminated}, \code{prior_ineligible},
+with \code{days_since_refused} and \code{days_since_terminated} (\code{NA}
+until one is dated). A flag the dataset does not store counts \code{0}.
+
+\strong{Windows.} \code{history_days} adds the same counts over a recent
+window: for each number of days \code{d}, \code{prior_sends_<d>d},
+\code{prior_completes_<d>d}, \code{prior_replies_<d>d},
+\code{prior_refused_<d>d} and \code{prior_terminated_<d>d} count the
+earlier campaigns whose \code{disposition_date} is at most \code{d} days
+before this step's (\code{history_days = c(120, 240)} for about four and
+eight months). Completes and replies follow the label, as
+\code{prior_completes} and \code{prior_replies} do; refused and terminated
+follow the stored flag. An earlier campaign of the same date counts; one
+without a date is in no window; a step without a date has \code{NA}.
+
 \strong{Context.} With \code{columns = "context"} each row carries
 \code{context}: the phone's previous three outcomes, newest first, as three
 coarse letters padded with \code{_} (\code{___} on a first contact,
@@ -197,6 +222,16 @@ library(dplyr)
 dataset <- disposition_pull()
 steps <- disposition_steps(dataset, sample_frac = 0.1)
 
+# One campaign's numbers: the share terminated twice or more in the 120 days
+# before their send, and the share that completed in the 240 days before it.
+# Read every campaign, then keep the one
+disposition_steps(dataset, columns = "history", history_days = c(120, 240)) |>
+  filter(campaign_id == 101) |>
+  summarise(numbers = n(),
+            terminated_twice = mean(as.integer(prior_terminated_120d >= 2), na.rm = TRUE),
+            completed = mean(as.integer(prior_completes_240d >= 1), na.rm = TRUE)) |>
+  collect()
+
 # Completion of sends in 2026 by what the number did before: read every
 # campaign (the history spans 2021+), then keep the 2026 rows
 disposition_steps(dataset, columns = "history") |>
@@ -239,6 +274,7 @@ steps |>
 }
 \seealso{
 \code{\link{disposition_paths}} (one row per phone),
+  \code{\link{disposition_screen}} (the same history columns for a sample),
   \code{\link{disposition_summary}} (per-phone counts),
   \code{\link{disposition_records}} (the stored rows),
   \code{\link{disposition_periods}} (one row per number and period)

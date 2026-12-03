@@ -541,3 +541,115 @@ test_that("the context group: the previous three outcomes, newest first, in the 
   expect_equal(d2$context, c("___", "E__", "RE_", "CRE", "NCR"))
   expect_true(all(c("context") %in% .DISPOSITION_SEQUENCE_GENERATED))
 })
+
+# --- history: stored-flag counts and `history_days` windows ----------------
+
+# One number with an undated send, two sends on one date, and gaps of 30 and 70 days.
+.window_rows <- function() {
+  rbind(sequence_records(),
+        .sequence_row("2015550107", 1L, NA, engaged = 1L, terminated = 1L),
+        .sequence_row("2015550107", 2L, "2026-01-01", engaged = 1L, refused = 1L, terminated = 1L),
+        .sequence_row("2015550107", 3L, "2026-01-01", engaged = 1L, opted_in = 1L, completed = 1L),
+        .sequence_row("2015550107", 4L, "2026-01-31", engaged = 1L),
+        .sequence_row("2015550107", 5L, "2026-04-11"))
+}
+
+test_that("the history group counts the stored refused / terminated / ineligible flags", {
+  skip_if_no_sequence()
+  d <- collect_sorted(disposition_steps(write_sequence_parquet(.window_rows()), columns = "history"))
+  e <- d[d$phone == "2015550105", ]            # refused + terminated, then ineligible + terminated
+  expect_identical(e$prior_refused, c(0L, 1L))
+  expect_identical(e$prior_terminated, c(0L, 1L))
+  expect_identical(e$prior_ineligible, c(0L, 0L))
+  expect_identical(e$days_since_refused, c(NA, 31L))
+  expect_identical(e$days_since_terminated, c(NA, 31L))
+  w <- d[d$phone == "2015550107", ]
+  # a send that is both refused and terminated counts in both; the label is one of them
+  expect_identical(w$prior_refused, c(0L, 0L, 1L, 1L, 1L))
+  expect_identical(w$prior_terminated, c(0L, 1L, 2L, 2L, 2L))
+  expect_identical(w$days_since_refused, c(NA, NA, 0L, 30L, 100L))
+  # the last terminated before step 2 has no date
+  expect_identical(w$days_since_terminated, c(NA, NA, 0L, 30L, 100L))
+  expect_true(all(d$prior_ineligible[d$phone != "2015550105"] == 0L))
+  expect_false(any(grepl("_\\d+d$", names(d))))
+})
+
+test_that("`history_days` counts the earlier steps dated within each window", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet(.window_rows())
+  d <- collect_sorted(disposition_steps(p, columns = "history", history_days = c(30, 100)))
+  new <- c(.disposition_history_day_cols(30L), .disposition_history_day_cols(100L))
+  expect_identical(new, c("prior_sends_30d", "prior_completes_30d", "prior_replies_30d",
+                          "prior_refused_30d", "prior_terminated_30d", "prior_sends_100d",
+                          "prior_completes_100d", "prior_replies_100d", "prior_refused_100d",
+                          "prior_terminated_100d"))
+  at <- match("days_since_terminated", names(d))
+  expect_identical(names(d)[at + seq_along(new)], new)
+  w <- d[d$phone == "2015550107", ]
+  # an undated step has no window; an undated earlier step is in none; a window
+  # includes its first day and an earlier step of the same date
+  expect_identical(w$prior_sends_30d, c(NA, 0L, 1L, 2L, 0L))
+  expect_identical(w$prior_completes_30d, c(NA, 0L, 0L, 1L, 0L))
+  expect_identical(w$prior_replies_30d, c(NA, 0L, 1L, 2L, 0L))
+  expect_identical(w$prior_refused_30d, c(NA, 0L, 1L, 1L, 0L))
+  expect_identical(w$prior_terminated_30d, c(NA, 0L, 1L, 1L, 0L))
+  expect_identical(w$prior_sends_100d, c(NA, 0L, 1L, 2L, 3L))
+  expect_identical(w$prior_completes_100d, c(NA, 0L, 0L, 1L, 1L))
+  expect_identical(w$prior_replies_100d, c(NA, 0L, 1L, 2L, 3L))
+  expect_identical(w$prior_refused_100d, c(NA, 0L, 1L, 1L, 1L))
+  expect_identical(w$prior_terminated_100d, c(NA, 0L, 1L, 1L, 1L))
+
+  # every number, against a count written out row by row
+  for (days in c(30L, 100L)) {
+    for (i in seq_len(nrow(d))) {
+      earlier <- d[d$phone == d$phone[i] & d$step < d$step[i], ]
+      age <- as.integer(d$disposition_date[i] - earlier$disposition_date)
+      inside <- earlier[!is.na(age) & age <= days, ]
+      want <- if (is.na(d$disposition_date[i])) {
+        rep(NA_integer_, 5)
+      } else {
+        c(nrow(inside), sum(inside$label %in% c("completed", "web_complete")),
+          sum(!inside$label %in% c("non_response", "undeliverable")),
+          sum(inside$refused == 1L), sum(inside$terminated == 1L))
+      }
+      expect_identical(unlist(d[i, .disposition_history_day_cols(days)], use.names = FALSE),
+                       as.integer(want))
+    }
+  }
+  # a window never holds more than the whole history
+  ok <- !is.na(d$prior_sends_100d)
+  expect_true(all(d$prior_sends_30d[ok] <= d$prior_sends_100d[ok]))
+  expect_true(all(d$prior_sends_100d[ok] <= d$step[ok] - 1L))
+  expect_true(all(d$prior_terminated_100d[ok] <= d$prior_terminated[ok]))
+})
+
+test_that("a projection without the optional flags counts none of them", {
+  skip_if_no_sequence()
+  rows <- .window_rows()
+  rows$refused <- rows$ineligible <- rows$terminated <- NULL
+  d <- collect_sorted(disposition_steps(write_sequence_parquet(rows), columns = "history",
+                                        history_days = 30))
+  expect_identical(unique(d$prior_refused), 0L)
+  expect_identical(unique(d$prior_terminated), 0L)
+  expect_identical(unique(d$prior_ineligible), 0L)
+  expect_true(all(is.na(d$days_since_refused)) && all(is.na(d$days_since_terminated)))
+  expect_type(d$days_since_refused, "integer")
+  dated <- !is.na(d$disposition_date)
+  expect_identical(unique(d$prior_refused_30d[dated]), 0L)
+  expect_identical(unique(d$prior_terminated_30d[dated]), 0L)
+  expect_true(all(is.na(d$prior_refused_30d[!dated])))
+  expect_identical(d$prior_sends_30d[d$phone == "2015550107"], c(NA, 0L, 1L, 2L, 0L))
+})
+
+test_that("`history_days` is checked", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  for (bad in list("30", 0, 1.5, c(30, 30), numeric(0), NA_real_, 40000)) {
+    expect_error(disposition_steps(p, columns = "history", history_days = bad),
+                 "`history_days` must be NULL or distinct whole numbers of days from 1 to 36500",
+                 class = "s160_error")
+  }
+  expect_error(disposition_steps(p, history_days = 30),
+               "`history_days` adds to the history columns: put \"history\" in `columns`",
+               class = "s160_error")
+})
