@@ -355,6 +355,17 @@
 #' separate columns, and \code{opt_out_date} is on every row of a listed number
 #' so another rule is a \code{mutate()} away. A missing date never matches.
 #'
+#' The list from \code{\link{opt_out_pull}} holds one entry per number, dated
+#' when the number was first listed; it does not say which campaign the number
+#' was answering, which is why the match goes by date. Most numbers are listed
+#' within a few days of a send, so the default window, the period's own sends
+#' and the 14 days after its last, holds them. Some entries are dated when the
+#' number was added to the list rather than when it opted out (numbers added in
+#' bulk, or copied from another list); those match no period, or not the one
+#' that prompted them. Count the listed numbers with no \code{opted_out} period
+#' to see how many a window leaves out, and widen it with
+#' \code{opt_out_window} to test how much the result depends on it.
+#'
 #' \strong{Scope.} Every filter applies \emph{before} the history is computed,
 #' as in every other disposition reader: \code{campaign_ids}, \code{date_from}
 #' and \code{date_to} decide which campaigns exist at all, so the history and
@@ -494,6 +505,23 @@
 #'   filter(first_period == 1L) |>
 #'   mutate(not_attempted = last_period - n_rows) |>
 #'   count(not_attempted) |>
+#'   collect()
+#'
+#' # Opt-out by the number of earlier periods sent, and how many listed
+#' # numbers the window leaves out
+#' opted <- disposition_periods(dataset, opt_outs = opt_out_pull(),
+#'                              date_from = "2026-01-01")
+#' opted |>
+#'   group_by(prior_periods = pmin(prior_periods, 5L)) |>
+#'   summarise(n = n(), opted_out = sum(as.integer(opted_out), na.rm = TRUE)) |>
+#'   mutate(opt_out_rate = opted_out / n) |>
+#'   arrange(prior_periods) |>
+#'   collect()
+#' opted |>
+#'   filter(!is.na(opt_out_date)) |>
+#'   group_by(phone) |>
+#'   summarise(matched = any(opted_out, na.rm = TRUE)) |>
+#'   count(matched) |>
 #'   collect()
 #'
 #' # Your own periods: waves of a project, with opt-outs attributed to a wave
