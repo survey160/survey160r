@@ -376,8 +376,9 @@
 #' opt-out that answers one of them. Some entries are dated when the
 #' number was added to the list rather than when it opted out (numbers added in
 #' bulk, or copied from another list); those match no period, or not the one
-#' that prompted them. Count the listed numbers with no \code{opted_out} period
-#' to see how many a window leaves out, and widen it with
+#' that prompted them. Count the listed numbers with a send in scope but no
+#' \code{opted_out} period to see how many a window leaves out (a listed number
+#' with no send in scope has no row at all), and widen it with
 #' \code{opt_out_window} to test how much the result depends on it.
 #'
 #' \strong{Scope.} Every filter applies \emph{before} the history is computed,
@@ -522,7 +523,7 @@
 #'   collect()
 #'
 #' # Opt-out by the number of earlier periods sent, and how many listed
-#' # numbers the window leaves out
+#' # numbers with a send in scope the window leaves out
 #' opted <- disposition_periods(dataset, opt_outs = opt_out_pull(),
 #'                              date_from = "2026-01-01")
 #' opted |>

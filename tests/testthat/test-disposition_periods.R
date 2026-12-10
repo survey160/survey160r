@@ -247,7 +247,9 @@ test_that("the flag counts follow the stored flag, whatever the label", {
                 .sequence_row("2015550301", 3L, "2026-02-01", engaged = 1L, terminated = 1L),
                 .sequence_row("2015550301", 4L, "2026-03-01"))
   labels <- data.frame(campaign_id = 1:4, wave = c("w1", "w1", "w2", "w3"))
-  d <- collect_periods(disposition_periods(write_sequence_parquet(rows), "wave", labels = labels),
+  p <- write_sequence_parquet(rows)
+  on.exit(unlink(p), add = TRUE)
+  d <- collect_periods(disposition_periods(p, "wave", labels = labels),
                        c("phone", "wave"))
   expect_identical(d$label, c("refused", "terminated", "non_response"))
   expect_identical(d$prior_refusals, c(0L, 1L, 1L))
@@ -642,6 +644,7 @@ test_that("on random data, every column agrees with a plain-R reference", {
                         error = sample(c(NA, NA, NA, "4720", "4740"), n, replace = TRUE))
   rows <- rows[!duplicated(rows[c("phone", "campaign_id")]), ]
   path <- write_sequence_parquet(rows)
+  on.exit(unlink(path), add = TRUE)
   waves <- data.frame(campaign_id = 1:12,
                       wave = sprintf("w%02d", c(1, 1, 2, 3, 3, 3, 4, 5, 5, 6, 7, 7)))
   cases <- list(
@@ -690,6 +693,7 @@ test_that("a period of several campaigns matches from its first send to its last
   waves <- data.frame(campaign_id = 1:3, wave = c("w1", "w1", "w2"))
   opt <- data.frame(phone = "2015550401", date_added = as.Date("2026-01-20"))
   p <- write_sequence_parquet(rows)
+  on.exit(unlink(p), add = TRUE)
   by_wave <- collect_periods(disposition_periods(p, "wave", labels = waves, opt_outs = opt),
                              c("phone", "wave"))
   expect_identical(by_wave$opted_out, c(TRUE, FALSE))
@@ -705,6 +709,7 @@ test_that("calendar indexes: months across a year, a Sunday ends its week, the s
                 .sequence_row("2015550501", 3L, "2026-02-14", engaged = 1L),
                 .sequence_row("2015550502", 4L, "2026-02-28"))
   p <- write_sequence_parquet(rows)
+  on.exit(unlink(p), add = TRUE)
   month <- collect_periods(disposition_periods(p, period = "month"), c("phone", "period_index"))
   one <- month[month$phone == "2015550501", ]
   expect_equal(one$period_start, as.Date(c("2025-11-01", "2025-12-01", "2026-02-01")))
@@ -733,6 +738,7 @@ test_that("period = \"month\" equals `by` on a stored month column, but for the 
   rows$disposition_date[1:3] <- NA
   rows$send_month <- format(rows$disposition_date, "%Y-%m")
   p <- write_sequence_parquet(rows)
+  on.exit(unlink(p), add = TRUE)
   cal <- collect_periods(disposition_periods(p, period = "month"), c("phone", "period_index"))
   grp <- collect_periods(disposition_periods(p, "send_month"), c("phone", "period_index"))
   expect_identical(nrow(cal), nrow(grp))
