@@ -390,33 +390,45 @@
 #'   that fraction of phones (by an md5 of the phone, so the same phones on every
 #'   machine and DuckDB version), with all of their periods.
 #' @return A lazy \pkg{dbplyr} table, one row per number and period sent, with
-#'   the columns \code{phone}; the \code{by} column(s); \code{period_index} and
-#'   \code{period_start} (see Period order); \code{first_date} and
-#'   \code{last_date} (the number's earliest and latest
-#'   \code{disposition_date} in the period); \code{n_sent} (the period's
-#'   campaigns sent to the number); \code{label}; then the stored flags
-#'   \code{engaged}, \code{opted_in}, \code{completed}, \code{web_complete},
-#'   \code{refused}, \code{ineligible}, \code{terminated} that the dataset has,
-#'   each at its maximum over the number's rows in the period (missing where
-#'   every row is missing); and the history: \code{prior_periods} (earlier
-#'   periods in which the number was sent), \code{prior_completes} (of those,
-#'   labeled \code{completed} or \code{web_complete}), \code{prior_replies}
-#'   (of those, any label but \code{non_response} and \code{undeliverable}),
-#'   \code{prior_refusals} (labeled \code{refused}), \code{prior_refused},
-#'   \code{prior_terminated} and \code{prior_ineligible} (of those, with that
-#'   stored flag set, whatever the label; \code{0} when the dataset does not
-#'   store the flag), \code{prev_label} (the
-#'   label of the previous sent period, missing on the first),
-#'   \code{periods_since_last} (\code{period_index} minus the previous sent
-#'   period's; 1 means the period just before) and \code{days_since_last}
-#'   (\code{first_date} minus the previous sent period's \code{last_date};
-#'   negative when periods overlap). The last two are missing on a number's
-#'   first period. With \code{period = "week"} or \code{"month"} there are no
-#'   \code{by} columns: \code{period_start} identifies the period. The columns
-#'   \code{opted_out} (\code{TRUE} on the number's latest period whose window
-#'   holds its opt-out date, \code{FALSE} elsewhere) and \code{opt_out_date}
-#'   (the number's earliest list date, missing for a number not on the list)
-#'   exist only when \code{opt_outs} is passed, and come last.
+#'   these columns in this order:
+#'   \describe{
+#'     \item{\code{phone}, the \code{by} column(s)}{The keys. With
+#'       \code{period = "week"} or \code{"month"} there is no \code{by} column:
+#'       \code{period_start} identifies the period.}
+#'     \item{\code{period_index}, \code{period_start}}{See Period order.}
+#'     \item{\code{first_date}, \code{last_date}}{The number's earliest and
+#'       latest \code{disposition_date} in the period.}
+#'     \item{\code{n_sent}}{The period's campaigns sent to the number.}
+#'     \item{\code{label}}{The highest-precedence label of the number's rows in
+#'       the period.}
+#'     \item{\code{engaged}, \code{opted_in}, \code{completed},
+#'       \code{web_complete}, \code{refused}, \code{ineligible},
+#'       \code{terminated}}{The stored flags the dataset has, each at its
+#'       maximum over the number's rows in the period (missing where every row
+#'       is missing).}
+#'     \item{\code{prior_periods}}{Earlier periods in which the number was
+#'       sent.}
+#'     \item{\code{prior_completes}, \code{prior_replies},
+#'       \code{prior_refusals}}{Of those, the ones labeled \code{completed} or
+#'       \code{web_complete}; labeled anything but \code{non_response} and
+#'       \code{undeliverable}; labeled \code{refused}.}
+#'     \item{\code{prior_refused}, \code{prior_terminated},
+#'       \code{prior_ineligible}}{Of those, the ones with that stored flag set,
+#'       whatever the label; \code{0} when the dataset does not store the
+#'       flag.}
+#'     \item{\code{prev_label}}{The label of the previous sent period; missing
+#'       on the number's first.}
+#'     \item{\code{periods_since_last}}{\code{period_index} minus the previous
+#'       sent period's: 1 means the period just before. Missing on the first.}
+#'     \item{\code{days_since_last}}{\code{first_date} minus the previous sent
+#'       period's \code{last_date}; negative when periods overlap. Missing on the
+#'       first.}
+#'     \item{\code{opted_out}, \code{opt_out_date}}{Only with \code{opt_outs}.
+#'       \code{opted_out} is \code{TRUE} on the number's latest period whose
+#'       window holds its opt-out date and \code{FALSE} elsewhere;
+#'       \code{opt_out_date} is the number's earliest list date, missing for a
+#'       number not on the list.}
+#'   }
 #' @seealso \code{\link{disposition_steps}} (each number's campaigns in the
 #'   order of its own dates), \code{\link{disposition_recontact}} (the numbers
 #'   a group had contacted before, by group), \code{\link{opt_out_pull}} (the
