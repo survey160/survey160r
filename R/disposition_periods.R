@@ -349,8 +349,10 @@
 #' follow the stored flag, whatever the label, as the columns of the same name
 #' in \code{disposition_steps()} do. Use the flag counts to ask "has this number
 #' ever refused or stopped a survey", and the label counts to ask "how did its
-#' earlier periods end". With one campaign per period, both agree with
-#' \code{disposition_steps(columns = "history")} on the same scope.
+#' earlier periods end". When the two readers order a number's campaigns the
+#' same way (see Period order), \code{prior_completes}, \code{prior_replies} and
+#' the flag counts equal those of \code{disposition_steps(columns = "history")}
+#' on the same scope.
 #'
 #' \strong{Opt-outs.} With \code{opt_outs}, the number's opt-out date is
 #' attributed to at most one of its periods. The date is \code{date_added}
