@@ -631,7 +631,7 @@ periods_reference <- function(path, labels, by) {
 
 test_that("on random data, every column agrees with a plain-R reference", {
   skip_if_no_sequence()
-  set.seed(20261210)
+  withr::local_seed(20261210)
   n <- 400L
   flag <- function(p) rbinom(n, 1L, p)
   rows <- .sequence_row(sprintf("20155503%02d", sample(0:39, n, replace = TRUE)),
@@ -664,4 +664,36 @@ test_that("on random data, every column agrees with a plain-R reference", {
       expect_equal(got[[col]], want[[col]], info = paste(case, col), ignore_attr = TRUE)
     }
   }
+})
+
+test_that("phones and sample_frac keep a number's opt-out match unchanged", {
+  skip_if_no_sequence()
+  p <- write_sequence_parquet()
+  full <- collect_periods(disposition_periods(p, opt_outs = periods_opt_outs()),
+                          c("phone", "campaign_id"))
+  one <- collect_periods(disposition_periods(p, opt_outs = periods_opt_outs(),
+                                             phones = "2015550101"), c("phone", "campaign_id"))
+  expect_identical(one$opted_out, full$opted_out[full$phone == "2015550101"])
+  expect_equal(one$opt_out_date, full$opt_out_date[full$phone == "2015550101"])
+  all_frac <- collect_periods(disposition_periods(p, opt_outs = periods_opt_outs(),
+                                                  sample_frac = 1), c("phone", "campaign_id"))
+  expect_identical(all_frac$opted_out, full$opted_out)
+})
+
+test_that("a period of several campaigns matches from its first send to its last", {
+  skip_if_no_sequence()
+  # wave w1 sends on 01-01 and 02-01: an opt-out on 01-20 is 19 days after the
+  # first send (outside a one-campaign window) but inside the wave's
+  rows <- rbind(.sequence_row("2015550401", 1L, "2026-01-01"),
+                .sequence_row("2015550401", 2L, "2026-02-01"),
+                .sequence_row("2015550401", 3L, "2026-04-01"))
+  waves <- data.frame(campaign_id = 1:3, wave = c("w1", "w1", "w2"))
+  opt <- data.frame(phone = "2015550401", date_added = as.Date("2026-01-20"))
+  p <- write_sequence_parquet(rows)
+  by_wave <- collect_periods(disposition_periods(p, "wave", labels = waves, opt_outs = opt),
+                             c("phone", "wave"))
+  expect_identical(by_wave$opted_out, c(TRUE, FALSE))
+  by_campaign <- collect_periods(disposition_periods(p, opt_outs = opt),
+                                 c("phone", "campaign_id"))
+  expect_identical(by_campaign$opted_out, c(FALSE, FALSE, FALSE))
 })
