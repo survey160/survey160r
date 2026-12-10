@@ -16,6 +16,7 @@ periods_labels <- function() {
 }
 
 periods_history_names <- c("prior_periods", "prior_completes", "prior_replies", "prior_refusals",
+                           "prior_refused", "prior_terminated", "prior_ineligible",
                            "prev_label", "periods_since_last", "days_since_last")
 
 test_that("by campaign: one row per stored row, with the period columns and the label", {
@@ -185,6 +186,9 @@ test_that("by campaign, the history agrees with disposition_steps()", {
   expect_identical(d$prior_completes, s$prior_completes)
   expect_identical(d$prior_replies, s$prior_replies)
   expect_identical(d$prev_label, s$prev_label)
+  for (f in c("prior_refused", "prior_terminated", "prior_ineligible")) {
+    expect_identical(d[[f]], s[[f]], info = f)
+  }
   r <- d[d$phone == "2015550105", ]
   expect_identical(r$prior_refusals, c(0L, 1L))
   expect_identical(r$periods_since_last, c(NA, 1L))
@@ -227,6 +231,29 @@ test_that("without the optional flags, prior_refusals is 0 on every row", {
   d <- collect_periods(disposition_periods(write_sequence_parquet(rows)),
                        c("phone", "campaign_id"))
   expect_identical(d$prior_refusals, rep(0L, nrow(d)))
+  for (f in c("prior_refused", "prior_terminated", "prior_ineligible")) {
+    expect_identical(d[[f]], rep(0L, nrow(d)), info = f)
+  }
+})
+
+test_that("the flag counts follow the stored flag, whatever the label", {
+  skip_if_no_sequence()
+  # 0301 refuses and is terminated (label refused), then is terminated after a
+  # reply (label terminated); campaigns 1 and 2 are one period, so the flags
+  # of a period are its maximum
+  rows <- rbind(.sequence_row("2015550301", 1L, "2026-01-01", engaged = 1L, refused = 1L,
+                              terminated = 1L),
+                .sequence_row("2015550301", 2L, "2026-01-02"),
+                .sequence_row("2015550301", 3L, "2026-02-01", engaged = 1L, terminated = 1L),
+                .sequence_row("2015550301", 4L, "2026-03-01"))
+  labels <- data.frame(campaign_id = 1:4, wave = c("w1", "w1", "w2", "w3"))
+  d <- collect_periods(disposition_periods(write_sequence_parquet(rows), "wave", labels = labels),
+                       c("phone", "wave"))
+  expect_identical(d$label, c("refused", "terminated", "non_response"))
+  expect_identical(d$prior_refusals, c(0L, 1L, 1L))
+  expect_identical(d$prior_refused, c(0L, 1L, 1L))
+  expect_identical(d$prior_terminated, c(0L, 1L, 2L))   # the refusal was terminated too
+  expect_identical(d$prior_ineligible, c(0L, 0L, 0L))
 })
 
 test_that("disposition_recontact() still accepts a `labels` column named `label`", {

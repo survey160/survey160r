@@ -25,8 +25,13 @@
 # Columns disposition_periods() generates (the history and opt-out ones too).
 .DISPOSITION_PERIODS_GENERATED <- c(
   "phone", "period_index", "period_start", "first_date", "last_date", "n_sent", "label",
-  "prior_periods", "prior_completes", "prior_replies", "prior_refusals", "prev_label",
-  "periods_since_last", "days_since_last", "opted_out", "opt_out_date")
+  "prior_periods", "prior_completes", "prior_replies", "prior_refusals", "prior_refused",
+  "prior_terminated", "prior_ineligible", "prev_label", "periods_since_last", "days_since_last",
+  "opted_out", "opt_out_date")
+
+# The stored flags whose earlier periods are counted, whatever the label, as in
+# disposition_steps(): prior_refused, prior_terminated, prior_ineligible.
+.DISPOSITION_PERIOD_PRIOR_FLAGS <- c("refused", "terminated", "ineligible")
 
 # Whether a `by` / `labels` name is one the result generates (or a flag it
 # reduces), which would make it ambiguous. DuckDB identifiers are case-insensitive.
@@ -91,8 +96,10 @@
 # The history of each number, read in period-index order (not in the order of the
 # number's own dates): `cells` plus the earlier periods' counts, the previous
 # period's rank (`s160_prev`), and the gaps to it. Ranks: completes from
-# "completed" up, replies from "engaged" up, refusals "refused".
-.disposition_periods_history <- function(cells) {
+# "completed" up, replies from "engaged" up, refusals "refused". `flags` are the
+# stored flags `cells` carries; the flag counts (prior_refused, ...) read the
+# period's flag maximum, and a flag the dataset does not store counts 0.
+.disposition_periods_history <- function(con, cells, flags) {
   rank_of <- function(name) match(name, names(.DISPOSITION_PATH_CODES))
   w <- "OVER (PARTITION BY phone ORDER BY s160_p"
   before <- paste0(w, " ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)")
@@ -106,6 +113,10 @@
             prior(sprintf("s160_rank >= %d", rank_of("completed")), "prior_completes"),
             prior(sprintf("s160_rank >= %d", rank_of("engaged")), "prior_replies"),
             prior(sprintf("s160_rank = %d", rank_of("refused")), "prior_refusals"),
+            vapply(.DISPOSITION_PERIOD_PRIOR_FLAGS, function(f) {
+              if (!f %in% flags) return(sprintf("CAST(0 AS INTEGER) AS prior_%s", f))
+              prior(sprintf("%s >= 1", .disposition_quote(con, f)), paste0("prior_", f))
+            }, character(1)),
             sprintf("lag(s160_rank) %s) AS s160_prev", w),
             sprintf("CAST(s160_p - lag(s160_p) %s) AS INTEGER) AS periods_since_last", w),
             sprintf("CAST(first_date - lag(last_date) %s) AS INTEGER) AS days_since_last", w)),
@@ -135,7 +146,8 @@
     "SELECT ", paste(c("s160_c.phone", keys,
                        "s160_c.s160_p AS period_index", "s160_c.period_start", "first_date",
                        "last_date", "n_sent", label, flags, "prior_periods", "prior_completes",
-                       "prior_replies", "prior_refusals", prev, "periods_since_last",
+                       "prior_replies", "prior_refusals",
+                       paste0("prior_", .DISPOSITION_PERIOD_PRIOR_FLAGS), prev, "periods_since_last",
                        "days_since_last", if (opted) c("opted_out", "opt_out_date")),
                      collapse = ", "),
     " FROM (", history, ") AS s160_c", join)
@@ -390,7 +402,10 @@
 #'   periods in which the number was sent), \code{prior_completes} (of those,
 #'   labeled \code{completed} or \code{web_complete}), \code{prior_replies}
 #'   (of those, any label but \code{non_response} and \code{undeliverable}),
-#'   \code{prior_refusals} (labeled \code{refused}), \code{prev_label} (the
+#'   \code{prior_refusals} (labeled \code{refused}), \code{prior_refused},
+#'   \code{prior_terminated} and \code{prior_ineligible} (of those, with that
+#'   stored flag set, whatever the label; \code{0} when the dataset does not
+#'   store the flag), \code{prev_label} (the
 #'   label of the previous sent period, missing on the first),
 #'   \code{periods_since_last} (\code{period_index} minus the previous sent
 #'   period's; 1 means the period just before) and \code{days_since_last}
@@ -508,7 +523,7 @@ disposition_periods <- function(dataset, by = "campaign_id", labels = NULL,
   } else {
     rows <- .disposition_periods_calendar(con, base, base_all, period, flags)
   }
-  history <- .disposition_periods_history(.disposition_periods_cells(con, rows, flags))
+  history <- .disposition_periods_history(con, .disposition_periods_cells(con, rows, flags), flags)
   opted <- !is.null(opt_outs)
   if (opted) {
     history <- .disposition_periods_opted(history, .disposition_periods_opt_list(con, opt_outs, fn),

@@ -93,7 +93,10 @@ A lazy \pkg{dbplyr} table, one row per number and period sent, with
   periods in which the number was sent), \code{prior_completes} (of those,
   labeled \code{completed} or \code{web_complete}), \code{prior_replies}
   (of those, any label but \code{non_response} and \code{undeliverable}),
-  \code{prior_refusals} (labeled \code{refused}), \code{prev_label} (the
+  \code{prior_refusals} (labeled \code{refused}), \code{prior_refused},
+  \code{prior_terminated} and \code{prior_ineligible} (of those, with that
+  stored flag set, whatever the label; \code{0} when the dataset does not
+  store the flag), \code{prev_label} (the
   label of the previous sent period, missing on the first),
   \code{periods_since_last} (\code{period_index} minus the previous sent
   period's; 1 means the period just before) and \code{days_since_last}
