@@ -697,3 +697,25 @@ test_that("a period of several campaigns matches from its first send to its last
                                  c("phone", "campaign_id"))
   expect_identical(by_campaign$opted_out, c(FALSE, FALSE, FALSE))
 })
+
+test_that("calendar indexes: months across a year, a Sunday ends its week, the scope's first unit is 1", {
+  skip_if_no_sequence()
+  rows <- rbind(.sequence_row("2015550501", 1L, "2025-11-30"),            # a Sunday
+                .sequence_row("2015550501", 2L, "2025-12-01"),            # the Monday after
+                .sequence_row("2015550501", 3L, "2026-02-14", engaged = 1L),
+                .sequence_row("2015550502", 4L, "2026-02-28"))
+  p <- write_sequence_parquet(rows)
+  month <- collect_periods(disposition_periods(p, period = "month"), c("phone", "period_index"))
+  one <- month[month$phone == "2015550501", ]
+  expect_equal(one$period_start, as.Date(c("2025-11-01", "2025-12-01", "2026-02-01")))
+  expect_identical(one$period_index, c(1L, 2L, 4L))                       # January counts, empty
+  expect_identical(one$periods_since_last, c(NA, 1L, 2L))
+  expect_identical(one$days_since_last, c(NA, 1L, 75L))
+  week <- collect_periods(disposition_periods(p, period = "week"), c("phone", "period_index"))
+  expect_equal(week$period_start[week$phone == "2015550501"][1:2],
+               as.Date(c("2025-11-24", "2025-12-01")))
+  scoped <- collect_periods(disposition_periods(p, period = "month", date_from = "2026-01-01"),
+                            c("phone", "period_index"))
+  expect_identical(scoped$period_index, c(1L, 1L))                        # February is now 1
+  expect_identical(scoped$prior_periods, c(0L, 0L))
+})
