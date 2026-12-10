@@ -181,6 +181,17 @@ campaign per period it is that campaign's label. The other stored columns
 can hold several campaigns. The history columns count earlier periods of the
 same number, in \code{period_index} order; the Value section lists each.
 
+\strong{Label or flag.} A period has one label but can carry several flags:
+a number that refuses and is terminated is labeled \code{refused}, and one
+terminated after replying is labeled \code{terminated}. \code{prior_completes},
+\code{prior_replies} and \code{prior_refusals} follow the label;
+\code{prior_refused}, \code{prior_terminated} and \code{prior_ineligible}
+follow the stored flag, whatever the label, as the columns of the same name
+in \code{disposition_steps()} do. Use the flag counts to ask "has this number
+ever refused or stopped a survey", and the label counts to ask "how did its
+earlier periods end". With one campaign per period, both agree with
+\code{disposition_steps(columns = "history")} on the same scope.
+
 \strong{Opt-outs.} With \code{opt_outs}, the number's opt-out date is
 attributed to at most one of its periods. The date is \code{date_added}
 reduced to its calendar date in UTC; a date stored as text is read as
