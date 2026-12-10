@@ -208,6 +208,36 @@ and spill directory of \code{\link{disposition_steps}} and needs
 \code{duckdb}, \code{DBI} and \code{dbplyr}, with no in-R fallback.
 }
 \examples{
+\dontshow{if (requireNamespace("duckdb", quietly = TRUE) && requireNamespace("dbplyr", quietly = TRUE)) withAutoprint(\{ # examplesIf}
+# Against a tiny local projection (no sign-in), so this runs. In practice the
+# dataset is the path disposition_pull() returns.
+dataset <- tempfile(fileext = ".parquet")
+nanoparquet::write_parquet(data.frame(
+  phone = c("5551234567", "5551234567", "5551234567", "5559876543", "5559876543"),
+  campaign_id = c(101L, 102L, 103L, 101L, 103L),
+  engaged = c(0L, 1L, 1L, 1L, 0L), opted_in = c(0L, 1L, 1L, 0L, 0L),
+  completed = c(0L, 0L, 1L, 0L, 0L), web_complete = 0L, refused = c(0L, 0L, 0L, 1L, 0L),
+  ineligible = 0L, terminated = c(0L, 0L, 0L, 1L, 0L),
+  disposition_date = as.Date(c("2026-01-10", "2026-02-10", "2026-03-10",
+                               "2026-01-10", "2026-03-10"))
+), dataset)
+periods <- disposition_periods(dataset)
+periods |>
+  dplyr::select(phone, campaign_id, period_index, label, prior_periods, prior_replies,
+                prior_refused) |>
+  dplyr::arrange(phone, period_index) |>
+  dplyr::collect()
+# opt-outs: the second number's is attributed to the campaign it followed
+opt_outs <- data.frame(phone = "5559876543", date_added = as.Date("2026-03-12"))
+disposition_periods(dataset, opt_outs = opt_outs) |>
+  dplyr::select(phone, campaign_id, opted_out, opt_out_date) |>
+  dplyr::arrange(phone, campaign_id) |>
+  dplyr::collect()
+# calendar months instead of campaigns
+disposition_periods(dataset, period = "month") |>
+  dplyr::select(phone, period_start, label, periods_since_last) |>
+  dplyr::arrange(phone, period_start) |>
+  dplyr::collect()
 \dontrun{
 library(dplyr)
 dataset <- disposition_pull()
@@ -265,6 +295,7 @@ disposition_periods(dataset, period = "week", date_from = "2026-01-01") |>
   count(period_index, period_start) |>
   collect()
 }
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 \code{\link{disposition_steps}} (each number's campaigns in the
