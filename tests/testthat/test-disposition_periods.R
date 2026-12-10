@@ -577,3 +577,91 @@ test_that("a directory is not an opt-out list", {
   expect_error(disposition_periods(write_sequence_parquet(), opt_outs = dir),
                "`opt_outs` is a directory", class = "s160_error")
 })
+
+# A plain-R reference for disposition_periods(period = "group"): the row labels
+# come from disposition_steps(); everything else (period order, the reduction to
+# one row per number and period, the history) is computed here, independently of
+# the SQL.
+periods_reference <- function(path, labels, by) {
+  s <- as.data.frame(dplyr::collect(disposition_steps(path, columns = NULL)))
+  s[[by]] <- labels[[by]][match(s$campaign_id, labels$campaign_id)]
+  keys <- unique(s[[by]])
+  start <- vapply(keys, function(k) {
+    d <- s$disposition_date[s[[by]] %in% k]
+    if (all(is.na(d))) NA_real_ else as.numeric(min(d, na.rm = TRUE))
+  }, numeric(1))
+  ord <- order(is.na(start) == FALSE, start, keys, method = "radix")
+  index <- match(keys, keys[ord])
+  s$period_index <- index[match(s[[by]], keys)]
+  rank <- match(s$label, names(.DISPOSITION_PATH_CODES))
+  cells <- lapply(split(seq_len(nrow(s)), list(s$phone, s$period_index), drop = TRUE), function(i) {
+    flag <- function(f) {
+      v <- s[[f]][i]
+      if (all(is.na(v))) NA_integer_ else as.integer(max(v, na.rm = TRUE))
+    }
+    dates <- s$disposition_date[i]
+    data.frame(phone = s$phone[i[1]], period_index = s$period_index[i[1]],
+               first_date = if (all(is.na(dates))) as.Date(NA) else min(dates, na.rm = TRUE),
+               last_date = if (all(is.na(dates))) as.Date(NA) else max(dates, na.rm = TRUE),
+               n_sent = length(i), rank = max(rank[i]),
+               refused = flag("refused"), terminated = flag("terminated"),
+               ineligible = flag("ineligible"))
+  })
+  d <- do.call(rbind, cells)
+  d <- d[order(d$phone, d$period_index), ]
+  out <- lapply(split(d, d$phone), function(x) {
+    before <- function(v) c(0L, cumsum(as.integer(v))[-nrow(x)])
+    x$label <- names(.DISPOSITION_PATH_CODES)[x$rank]
+    x$prior_periods <- seq_len(nrow(x)) - 1L
+    x$prior_completes <- before(x$rank >= match("completed", names(.DISPOSITION_PATH_CODES)))
+    x$prior_replies <- before(x$rank >= match("engaged", names(.DISPOSITION_PATH_CODES)))
+    x$prior_refusals <- before(x$rank == match("refused", names(.DISPOSITION_PATH_CODES)))
+    for (f in c("refused", "terminated", "ineligible")) {
+      x[[paste0("prior_", f)]] <- before(x[[f]] %in% 1L)
+    }
+    x$prev_label <- c(NA, x$label[-nrow(x)])
+    x$periods_since_last <- c(NA, diff(x$period_index))
+    x$days_since_last <- c(NA, as.integer(x$first_date[-1] - x$last_date[-nrow(x)]))
+    x
+  })
+  out <- do.call(rbind, out)
+  rownames(out) <- NULL
+  out
+}
+
+test_that("on random data, every column agrees with a plain-R reference", {
+  skip_if_no_sequence()
+  set.seed(20261210)
+  n <- 400L
+  flag <- function(p) rbinom(n, 1L, p)
+  rows <- .sequence_row(sprintf("20155503%02d", sample(0:39, n, replace = TRUE)),
+                        sample(1:12, n, replace = TRUE),
+                        as.Date("2026-01-01") + sample(c(0:120, NA), n, replace = TRUE),
+                        engaged = flag(0.4), opted_in = flag(0.2), completed = flag(0.1),
+                        refused = flag(0.1), ineligible = flag(0.05), terminated = flag(0.2),
+                        error = sample(c(NA, NA, NA, "4720", "4740"), n, replace = TRUE))
+  rows <- rows[!duplicated(rows[c("phone", "campaign_id")]), ]
+  path <- write_sequence_parquet(rows)
+  waves <- data.frame(campaign_id = 1:12,
+                      wave = sprintf("w%02d", c(1, 1, 2, 3, 3, 3, 4, 5, 5, 6, 7, 7)))
+  cases <- list(
+    campaign = list(got = disposition_periods(path),
+                    want = periods_reference(path, data.frame(campaign_id = 1:12, key = 1:12),
+                                             "key")),
+    wave = list(got = disposition_periods(path, "wave", labels = waves),
+                want = periods_reference(path, waves, "wave")))
+  for (case in names(cases)) {
+    got <- collect_periods(cases[[case]]$got, c("phone", "period_index"))
+    want <- cases[[case]]$want
+    # the random rows reach the edge cases: undated rows, overlapping periods
+    # (a negative gap) and, by wave, several sends in one period
+    expect_true(anyNA(want$first_date) && any(want$days_since_last < 0L, na.rm = TRUE),
+                info = case)
+    expect_identical(any(want$n_sent > 1L), case == "wave")
+    expect_identical(nrow(got), nrow(want), info = case)
+    for (col in c("phone", "period_index", "first_date", "last_date", "n_sent", "label",
+                  periods_history_names)) {
+      expect_equal(got[[col]], want[[col]], info = paste(case, col), ignore_attr = TRUE)
+    }
+  }
+})
