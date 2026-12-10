@@ -1,5 +1,20 @@
 # survey160r (development version)
 
+## disposition_periods(): history by stored flag, docs and tests (0.94.0)
+
+* `disposition_periods()` gains `prior_refused`, `prior_terminated` and
+  `prior_ineligible`: the earlier periods with that stored flag set, whatever
+  their label, as in `disposition_steps(columns = "history")`. They follow
+  `prior_refusals` (which counts the `refused` label) and come before
+  `prev_label`; a flag the dataset does not store counts 0.
+* `?disposition_periods`: a runnable example on a toy projection, the Value
+  section as a column list, when to use the label or the flag counts, and
+  what the opt-out list holds (why the match goes by date, and how to see what
+  the window leaves out), with an example of opt-out by earlier periods.
+* Tests: every column against a plain-R reference on random data, calendar
+  months against a stored month column, week and year edges, and the opt-out
+  match under phone filters and across a period of several campaigns.
+
 ## New: history by stored flag and by time window (0.93.0)
 
 * `disposition_steps(columns = "history")` and

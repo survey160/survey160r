@@ -160,7 +160,7 @@ periods |>
   collect()
 ```
 
-Pass `period = "week"` or `"month"` for calendar periods. The history columns (`prior_periods`, `prior_completes`, `prev_label`, `periods_since_last`, ...) follow `period_index`; they agree with `disposition_steps()` when each period is one campaign, the periods do not overlap in time and the rows are dated. `opted_out` marks the one period of a number whose dates, widened by `opt_out_window`, hold its opt-out date. It needs `duckdb`, `DBI` and `dbplyr` and returns a lazy table, like the sequence readers. Details are in `?disposition_periods`.
+Pass `period = "week"` or `"month"` for calendar periods. The history columns (`prior_periods`, `prior_completes`, `prev_label`, `periods_since_last`, ...) follow `period_index`, and agree with `disposition_steps()` when each period is one campaign, the periods do not overlap in time and the rows are dated. `prior_refused`, `prior_terminated` and `prior_ineligible` count earlier periods by stored flag whatever their label, as in `disposition_steps()`. `opted_out` marks the one period of a number whose dates, widened by `opt_out_window`, hold its opt-out date. It needs `duckdb`, `DBI` and `dbplyr` and returns a lazy table, like the sequence readers. Details are in `?disposition_periods`.
 
 ## Completion estimates
 
