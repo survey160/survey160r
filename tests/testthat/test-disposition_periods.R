@@ -719,3 +719,31 @@ test_that("calendar indexes: months across a year, a Sunday ends its week, the s
   expect_identical(scoped$period_index, c(1L, 1L))                        # February is now 1
   expect_identical(scoped$prior_periods, c(0L, 0L))
 })
+
+test_that("period = \"month\" equals `by` on a stored month column, but for the index", {
+  skip_if_no_sequence()
+  withr::local_seed(20261211)
+  n <- 300L
+  rows <- .sequence_row(sprintf("20155506%02d", sample(0:29, n, replace = TRUE)),
+                        sample(1:10, n, replace = TRUE),
+                        as.Date("2025-11-01") + sample(0:150, n, replace = TRUE),
+                        engaged = rbinom(n, 1L, 0.4), completed = rbinom(n, 1L, 0.1),
+                        refused = rbinom(n, 1L, 0.1), terminated = rbinom(n, 1L, 0.2))
+  rows <- rows[!duplicated(rows[c("phone", "campaign_id")]), ]
+  rows$disposition_date[1:3] <- NA
+  rows$send_month <- format(rows$disposition_date, "%Y-%m")
+  p <- write_sequence_parquet(rows)
+  cal <- collect_periods(disposition_periods(p, period = "month"), c("phone", "period_index"))
+  grp <- collect_periods(disposition_periods(p, "send_month"), c("phone", "period_index"))
+  expect_identical(nrow(cal), nrow(grp))
+  expect_identical(sum(cal$n_sent), nrow(rows))
+  expect_true(any(cal$period_index == 0L))                      # undated rows are reached
+  same <- c("phone", "first_date", "last_date", "n_sent", "label", "prior_periods",
+            "prior_completes", "prior_replies", "prior_refusals", "prior_refused",
+            "prior_terminated", "prior_ineligible", "prev_label", "days_since_last")
+  for (col in same) expect_equal(cal[[col]], grp[[col]], info = col)
+  # the calendar index counts empty months; the group index only months with a row
+  expect_equal(cal$period_start, as.Date(ifelse(is.na(grp$send_month), NA,
+                                                paste0(grp$send_month, "-01"))))
+  expect_true(all(cal$periods_since_last >= grp$periods_since_last, na.rm = TRUE))
+})
