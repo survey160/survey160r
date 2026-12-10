@@ -357,9 +357,10 @@
 #'
 #' The list from \code{\link{opt_out_pull}} holds one entry per number, dated
 #' when the number was first listed; it does not say which campaign the number
-#' was answering, which is why the match goes by date. Most numbers are listed
-#' within a few days of a send, so the default window, the period's own sends
-#' and the 14 days after its last, holds them. Some entries are dated when the
+#' was answering, which is why the match goes by date. A number is listed when
+#' the reply or carrier error that opts it out arrives, so the default window,
+#' the period's own sends and the 14 days after its last, is meant to hold an
+#' opt-out that answers one of them. Some entries are dated when the
 #' number was added to the list rather than when it opted out (numbers added in
 #' bulk, or copied from another list); those match no period, or not the one
 #' that prompted them. Count the listed numbers with no \code{opted_out} period
