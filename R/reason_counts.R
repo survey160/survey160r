@@ -45,10 +45,15 @@ reason_columns <- function() {
   flag <- function(x) as.integer(x & sent)
   unknown <- rep(NA_integer_, n)
 
-  if (is.null(data[["error_code"]])) {
+  ec <- data[["error_code"]]
+  if (is.null(ec)) {
     err <- rep(list(unknown), length(rc$error_codes) + 2L)
   } else {
-    code <- .disposition_error(data)
+    # Classify each distinct value once (an export holds a handful), then map
+    # back by index: trimming every row costs ~1 s per million rows.
+    ec <- as.character(ec)
+    values <- unique(ec)
+    code <- .disposition_error(data.frame(error_code = values))[match(ec, values)]
     has <- !is.na(code)
     listed <- has & code %in% rc$error_codes
     err <- c(list(flag(has)),
@@ -61,7 +66,9 @@ reason_columns <- function() {
     term <- unknown
     opted_out <- unknown
   } else {
-    status <- trimws(as.character(status))
+    status <- as.character(status)
+    values <- unique(status)
+    status <- trimws(values)[match(status, values)]
     term <- flag(!is.na(status) & status == rc$terminated_status)
     opted_out <- flag(!is.na(status) & status == rc$opted_out_status)
   }

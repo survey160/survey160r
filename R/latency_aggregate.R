@@ -392,6 +392,15 @@ assemble_consolidated <- function(scaffold, cells, totals, cascade,
       joined[[col]][is.na(joined[[col]])] <- 0L
     }
   }
+  # Drop-off reasons (reason_columns()) take the same 0 for a bucket with no
+  # summary row, but only when the reason is known for the campaign: a summary
+  # frame without the column (a caller's funnel-only frame) or with it all NA
+  # (the export lacked the source column) leaves it NA everywhere.
+  reasons <- .reason_frame(joined)
+  for (col in names(reasons)) {
+    known <- !is.null(summary_frame[[col]]) && !all(is.na(summary_frame[[col]]))
+    if (known) reasons[[col]][is.na(reasons[[col]])] <- 0L
+  }
 
   out <- data.frame(
     campaign_id = as.integer(joined$campaign_id),
@@ -420,6 +429,7 @@ assemble_consolidated <- function(scaffold, cells, totals, cascade,
     n_completed = as.integer(joined$n_completed),
     n_ineligible = as.integer(joined$n_ineligible),
     n_refused = as.integer(joined$n_refused),
+    reasons,
     algorithm_version = .algorithm_version,
     config_hash = cfg_hash,
     source_csv_hash = src_csv_hash %||% NA_character_,
@@ -467,6 +477,7 @@ empty_consolidated <- function(project_id, cfg_hash, run_at) {
     n_completed = integer(0),
     n_ineligible = integer(0),
     n_refused = integer(0),
+    .reason_frame(data.frame()),
     algorithm_version = character(0),
     config_hash = character(0),
     source_csv_hash = character(0),

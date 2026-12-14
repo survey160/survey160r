@@ -566,3 +566,52 @@ test_that("collapse_summary_to_day gives NA reasons for a funnel-only hourly fra
 test_that("empty_summary_frame carries the reason columns", {
   expect_identical(names(empty_summary_frame())[8:19], reason_columns()$columns)
 })
+
+reason_latency_frame <- function(d, cfg) {
+  data <- apply_population_filter(na_if_blank(d), cfg$filters$population)
+  parsed <- parse_timestamps(data, required_timestamp_columns(cfg$flow$questions))
+  build_latency_frame(parsed$data, cfg, parsed$parse_failed_mask)
+}
+
+test_that("aggregate_consolidated with a funnel-only summary frame gives NA reasons", {
+  d <- load_synthetic_data()
+  cfg <- synthetic_config()
+  sf <- build_summary_frame(d, cfg)[, 1:7]   # the DB count path's 7 columns
+  cons <- aggregate_consolidated(reason_latency_frame(d, cfg), cfg, cfg_hash = "h",
+                                 run_at = as.POSIXct("2026-05-21", tz = "UTC"),
+                                 summary_frame = sf)
+  expect_true(all(reason_columns()$columns %in% names(cons)))
+  expect_true(all(is.na(unlist(cons[reason_columns()$columns]))))
+  expect_true(all(cons$n_sent >= 0L))
+})
+
+test_that("a bucket with no summary row gets 0 reasons when known, NA when unknown", {
+  d <- reason_fixture()
+  cfg <- synthetic_config()
+  known <- build_summary_frame(d, cfg)
+  # Drop hour 16's summary row: its latency rows stay on the scaffold.
+  run <- function(sf) {
+    aggregate_consolidated(reason_latency_frame(d, cfg), cfg, cfg_hash = "h",
+                           run_at = as.POSIXct("2026-05-21", tz = "UTC"),
+                           summary_frame = sf[sf$hour_local != 16L, ])
+  }
+  cons <- run(known)
+  expect_true(all(reason_columns()$columns %in% names(cons)))
+  h16 <- cons[cons$hour_local %in% 16L, ]
+  expect_gt(nrow(h16), 0L)
+  expect_true(all(h16$n_error == 0L))
+  expect_true(all(h16$n_terminated == 0L))
+
+  unknown <- known
+  unknown[reason_columns()$columns] <- NA_integer_
+  h16u <- run(unknown)
+  h16u <- h16u[h16u$hour_local %in% 16L, ]
+  expect_true(all(is.na(h16u$n_error)))
+  expect_true(all(is.na(h16u$n_terminated)))
+})
+
+test_that("empty_consolidated carries the reason columns after n_refused", {
+  e <- empty_consolidated(NA_integer_, "h", as.POSIXct("2026-05-21", tz = "UTC"))
+  cols <- reason_columns()$columns
+  expect_identical(names(e)[match("n_refused", names(e)) + seq_along(cols)], cols)
+})
