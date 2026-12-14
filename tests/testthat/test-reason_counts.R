@@ -1,0 +1,52 @@
+# Coverage for R/reason_counts.R: the drop-off reason definition and the
+# per-row flags build_summary_frame() sums per send hour.
+
+test_that("reason_columns() pins the 12 columns, 8 codes and status values", {
+  rc <- reason_columns()
+  codes <- c("4720", "4753", "4750", "9902", "4702", "4700", "4701", "4780")
+  expect_identical(rc$error_codes, codes)
+  expect_identical(rc$columns, c("n_error", paste0("n_error_", codes),
+                                 "n_error_other", "n_terminated", "n_opted_out"))
+  expect_identical(rc$terminated_status, "terminated")
+  expect_identical(rc$opted_out_status, "opted-out")
+})
+
+test_that(".reason_flags counts codes, other, terminated, opted-out among sends", {
+  data <- data.frame(
+    error_code = c("4780", " 4753 ", "5620", "None", "", NA, NA, NA, "4780"),
+    status = c("4780", "4753", "5620", "limbo", "limbo", "terminated",
+               "opted-out", "closed", "4780"),
+    stringsAsFactors = FALSE)
+  sent <- c(rep(TRUE, 8), FALSE)
+  f <- .reason_flags(data, sent)
+  expect_identical(names(f), reason_columns()$columns)
+  expect_true(all(vapply(f, is.integer, logical(1))))
+  expect_equal(nrow(f), 9L)
+  expect_equal(sum(f$n_error_4780), 1L)   # the unsent 4780 is excluded
+  expect_equal(sum(f$n_error_4753), 1L)   # whitespace trimmed
+  expect_equal(sum(f$n_error_other), 1L)  # 5620 is outside the list
+  expect_equal(sum(f$n_error), 3L)        # "None" / "" / NA are not errors
+  expect_equal(sum(f$n_terminated), 1L)
+  expect_equal(sum(f$n_opted_out), 1L)
+  codes <- paste0("n_error_", c(reason_columns()$error_codes, "other"))
+  expect_equal(rowSums(f[codes]), f$n_error)
+})
+
+test_that(".reason_flags is NA without the source column", {
+  no_status <- .reason_flags(data.frame(error_code = c("4780", "")), c(TRUE, TRUE))
+  expect_true(all(is.na(no_status$n_terminated)))
+  expect_true(all(is.na(no_status$n_opted_out)))
+  expect_equal(sum(no_status$n_error), 1L)
+
+  no_error <- .reason_flags(data.frame(status = c("terminated", "x")), c(TRUE, TRUE))
+  err_cols <- grep("^n_error", reason_columns()$columns, value = TRUE)
+  expect_length(err_cols, 10L)
+  expect_true(all(is.na(unlist(no_error[err_cols]))))
+  expect_equal(sum(no_error$n_terminated), 1L)
+})
+
+test_that(".reason_flags returns a typed zero-row frame for no rows", {
+  f <- .reason_flags(data.frame(status = character(0)), logical(0))
+  expect_equal(nrow(f), 0L)
+  expect_identical(names(f), reason_columns()$columns)
+})

@@ -34,6 +34,7 @@ reference:
   - latency_config_hash
   - latency_discover_questions
   - latency_input_columns
+  - reason_columns
 - title: Campaign export helpers
   desc: >
     Work directly with a raw campaign export data frame -- decode its timestamp

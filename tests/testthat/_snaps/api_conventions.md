@@ -39,6 +39,7 @@
       parse_campaign_timestamps(x)
       question_funnel(data, questions, field = "scriptDate")
       question_timestamps(data, question, field = "scriptDate")
+      reason_columns()
       s160_api_auth(env = .ENV_CHOICES)
       s160_api_campaign_get(campaign_id, conn = NULL)
       s160_api_campaign_results(campaign_id, filter_open = FALSE, timeout = 300, poll_interval = 5, destdir = NULL, conn = NULL, ...)

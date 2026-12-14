@@ -267,7 +267,10 @@ validate_columns_present <- function(config, data) {
 .report_support_columns <- c(
   "web_complete",
   "id.ineligible.scriptDate",
-  "id.refusal.scriptDate"
+  "id.refusal.scriptDate",
+  # Drop-off reason sources (build_summary_frame -> .reason_flags).
+  "status",
+  "error_code"
 )
 
 # Non-flow columns whose names are NOT fixed -- detect_survey_mode()'s
