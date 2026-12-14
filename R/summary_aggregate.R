@@ -154,6 +154,11 @@ build_summary_frame <- function(data, config, survey_mode = "sms",
     completed = as.integer(completed),
     stringsAsFactors = FALSE
   )
+  # Drop-off reasons (reason_columns()), gated on `sent`; NA when the export
+  # lacks the source column. Only sent rows can carry a 1, so the keep filter
+  # below never drops one.
+  reasons <- .reason_flags(data, sent)
+  long <- cbind(long, reasons)
   # Drop rows where every flag is zero -- they only happened to share a
   # row with the data but contribute nothing. Avoids carrying NA-keyed
   # zero rows through group_by.
@@ -171,9 +176,10 @@ build_summary_frame <- function(data, config, survey_mode = "sms",
     n_engaged = sum(.data$engaged),
     n_opted_in = sum(.data$opted_in),
     n_completed = sum(.data$completed),
+    dplyr::across(dplyr::all_of(reason_columns()$columns), .sum_known),
     .groups = "drop"
   )
-  data.frame(
+  out <- data.frame(
     campaign_id = as.integer(agg$campaign_id),
     date = agg$date,
     hour_local = as.integer(agg$hour_local),
@@ -183,6 +189,26 @@ build_summary_frame <- function(data, config, survey_mode = "sms",
     n_completed = as.integer(agg$n_completed),
     stringsAsFactors = FALSE
   )
+  cbind(out, .reason_frame(agg))
+}
+
+# Sum of a reason count that stays NA when every value is NA (the source column
+# was absent: unknown, not zero).
+.sum_known <- function(x) {
+  if (all(is.na(x))) NA_integer_ else as.integer(sum(x, na.rm = TRUE))
+}
+
+# The reason_columns() count columns of `frame` as an integer data.frame; a
+# column `frame` lacks (a funnel-only frame from a caller) is all NA.
+.reason_frame <- function(frame) {
+  n <- nrow(frame)
+  cols <- reason_columns()$columns
+  out <- lapply(cols, function(col) {
+    x <- frame[[col]]
+    if (is.null(x)) rep(NA_integer_, n) else as.integer(x)
+  })
+  names(out) <- cols
+  as.data.frame(out)
 }
 
 # Build the per-(campaign_id, date, hour_local, segment_index) ineligible
@@ -285,15 +311,21 @@ build_refusal_frame <- function(data, config) {
 # left-join.
 collapse_summary_to_day <- function(summary_frame) {
   if (nrow(summary_frame) == 0L) return(empty_summary_frame())
+  # Reasons sum per day with .sum_known's NA rule; a funnel-only hourly frame
+  # (a caller built it without reason columns) rolls up to NA reasons.
+  hourly <- cbind(summary_frame[, c("campaign_id", "date", "n_sent", "n_engaged",
+                                    "n_opted_in", "n_completed")],
+                  .reason_frame(summary_frame))
   agg <- dplyr::summarise(
-    dplyr::group_by(summary_frame, .data$campaign_id, .data$date),
+    dplyr::group_by(hourly, .data$campaign_id, .data$date),
     n_sent = sum(.data$n_sent),
     n_engaged = sum(.data$n_engaged),
     n_opted_in = sum(.data$n_opted_in),
     n_completed = sum(.data$n_completed),
+    dplyr::across(dplyr::all_of(reason_columns()$columns), .sum_known),
     .groups = "drop"
   )
-  data.frame(
+  out <- data.frame(
     campaign_id = as.integer(agg$campaign_id),
     date = agg$date,
     hour_local = NA_integer_,
@@ -303,6 +335,7 @@ collapse_summary_to_day <- function(summary_frame) {
     n_completed = as.integer(agg$n_completed),
     stringsAsFactors = FALSE
   )
+  cbind(out, .reason_frame(agg))
 }
 
 collapse_ineligible_to_day <- function(ineligible_frame) {
@@ -334,7 +367,7 @@ collapse_refusal_to_day <- function(refusal_frame) {
 }
 
 empty_summary_frame <- function() {
-  data.frame(
+  out <- data.frame(
     campaign_id = integer(0),
     date = as.Date(character(0)),
     hour_local = integer(0),
@@ -344,6 +377,7 @@ empty_summary_frame <- function() {
     n_completed = integer(0),
     stringsAsFactors = FALSE
   )
+  cbind(out, .reason_frame(out))
 }
 
 empty_ineligible_frame <- function() .empty_terminal_frame("n_ineligible")
