@@ -1,26 +1,33 @@
 #' Drop-off reason columns
 #'
 #' The definition behind the drop-off reason counts in the consolidated
-#' campaign-metrics output of [latency_run()]: why a sent recipient left the
-#' funnel. Each count is taken per send hour, among recipients the intro was
-#' sent to.
+#' campaign-metrics output of \code{\link{latency_run}}: why a sent recipient
+#' left the funnel. Each count is taken per send hour, among recipients the
+#' intro was sent to.
 #'
-#' * `n_error`: sends that carry a carrier delivery-error code (the export's
-#'   `error_code`; blank, whitespace, `"None"` and `"NA"` are no code).
-#' * `n_error_<code>`: sends with that code, for each code in `error_codes`.
-#' * `n_error_other`: sends with any other code. The code columns and
-#'   `n_error_other` add up to `n_error`.
-#' * `n_terminated`: recipients whose `status` is `terminated_status`.
-#' * `n_opted_out`: recipients whose `status` is `opted_out_status`.
+#' \itemize{
+#'   \item \code{n_error}: sends that carry a carrier delivery-error code (the
+#'     export's \code{error_code}; blank, whitespace, \code{"None"} and
+#'     \code{"NA"} are no code).
+#'   \item \code{n_error_<code>}: sends with that code, for each code in
+#'     \code{error_codes}.
+#'   \item \code{n_error_other}: sends with any other code. The code columns
+#'     and \code{n_error_other} add up to \code{n_error}.
+#'   \item \code{n_terminated}: recipients whose \code{status} is
+#'     \code{terminated_status}.
+#'   \item \code{n_opted_out}: recipients whose \code{status} is
+#'     \code{opted_out_status}.
+#' }
 #'
-#' A count is `NA` when the export lacks its source column (`error_code` for
-#' the `n_error` columns, `status` for the other two). The code list is fixed,
-#' so a column keeps its meaning across releases; a code not in it is counted
-#' in `n_error_other`.
+#' A count is \code{NA} when the export lacks its source column
+#' (\code{error_code} for the \code{n_error} columns, \code{status} for the
+#' other two). The code list is fixed, so a column keeps its meaning across
+#' releases; a code not in it is counted in \code{n_error_other}.
 #'
-#' @return A list: `columns` (the 12 count column names, in output order),
-#'   `error_codes` (the codes with a column of their own), `terminated_status`
-#'   and `opted_out_status` (the `status` values counted).
+#' @return A list: \code{columns} (the 12 count column names, in output
+#'   order), \code{error_codes} (the codes with a column of their own),
+#'   \code{terminated_status} and \code{opted_out_status} (the \code{status}
+#'   values counted).
 #' @export
 #' @examples
 #' reason_columns()$columns

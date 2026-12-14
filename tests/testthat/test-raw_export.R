@@ -175,6 +175,14 @@ test_that("raw exports the pipeline rejects fail with the documented errors", {
 
 test_that("latency_run on raw_export.csv carries reason counts", {
   d <- s160_read_csv(raw_fixture())
+  # The generator emits 4720 errors and `terminated`; add an opted-out status
+  # and an off-list code on sent rows so every reason has a non-zero count.
+  sent_rows <- which(stamped(d$id.intro.scriptDate) &
+                       !d$status %in% "terminated" & is.na(.disposition_error(d)))
+  d$status <- as.character(d$status)
+  d$status[sent_rows[1:2]] <- "opted-out"
+  d$error_code <- as.character(d$error_code)
+  d$error_code[sent_rows[3]] <- "5620"
   out <- latency(d)$consolidated
   cols <- reason_columns()$columns
   expect_identical(names(out)[match("n_refused", names(out)) + seq_along(cols)], cols)
@@ -187,6 +195,10 @@ test_that("latency_run on raw_export.csv carries reason counts", {
   has <- sent & !is.na(code) & !code %in% c("", "None", "NA")
   status <- trimws(as.character(d$status))
   expect_gt(sum(has), 0L)
+  expect_gt(sum(day$n_opted_out), 0L)
+  expect_gt(sum(day$n_error_other), 0L)
+  expect_gt(sum(day$n_error_4720), 0L)
+  expect_equal(sum(day$n_error_4720), sum(has & code == "4720"))
   expect_equal(sum(day$n_error), sum(has))
   expect_equal(sum(day$n_error_other), sum(has & !code %in% reason_columns()$error_codes))
   expect_equal(sum(day$n_terminated), sum(sent & status %in% "terminated"))

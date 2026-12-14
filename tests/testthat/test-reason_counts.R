@@ -50,3 +50,12 @@ test_that(".reason_flags returns a typed zero-row frame for no rows", {
   expect_equal(nrow(f), 0L)
   expect_identical(names(f), reason_columns()$columns)
 })
+
+test_that("?reason_columns renders as Rd, not literal Markdown", {
+  rd <- test_path("..", "..", "man", "reason_columns.Rd")
+  skip_if_not(file.exists(rd))  # installed-package check: the source Rd is gone
+  text <- paste(capture.output(tools::Rd2txt(rd)), collapse = "\n")
+  expect_false(grepl("`", text, fixed = TRUE))
+  expect_false(grepl("[latency_run()]", text, fixed = TRUE))
+  expect_false(grepl("\\n\\s*\\* ", text))
+})
