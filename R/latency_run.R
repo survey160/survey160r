@@ -70,6 +70,9 @@
 #'   \code{meta} (with \code{source_csv_hash} and
 #'   \code{source_csv_path} from \code{data}'s attributes, or \code{NA}
 #'   when absent).
+#'   \code{consolidated} carries the drop-off reason counts per send hour
+#'   (delivery errors by code, terminated, opted out) after \code{n_refused};
+#'   see \code{\link{reason_columns}}.
 #' @examples
 #' \dontrun{
 #' # GCS source -- pair with s160_gcs_campaign_results_read(hash = TRUE).

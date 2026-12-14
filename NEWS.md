@@ -1,5 +1,20 @@
 # survey160r (development version)
 
+## New: drop-off reason counts in the latency report (0.95.0)
+
+* `latency_run()` / `latency_report()` add 12 count columns to `consolidated`,
+  right after `n_refused`, at the same send-hour grain as `n_sent`: `n_error`
+  (sends with a carrier delivery-error code), `n_error_<code>` for eight
+  codes, `n_error_other`, `n_terminated` and `n_opted_out` (from the export's
+  `status`). The code columns and `n_error_other` add up to `n_error`.
+* New `reason_columns()`: the column names, the codes with a column of their
+  own and the `status` values counted, so consumers build on one definition.
+* A count is `NA` when the export lacks its source column (`error_code` or
+  `status`), not 0. A summary frame passed without the columns (as
+  `aggregate_consolidated()` callers may do) gives `NA` too.
+* `latency_input_columns()` keeps `status` and `error_code`, so a projected
+  read still has the sources.
+
 ## disposition_periods(): history by stored flag, docs and tests (0.94.0)
 
 * `disposition_periods()` gains `prior_refused`, `prior_terminated` and
