@@ -66,3 +66,14 @@ test_that("?reason_columns renders as Rd, not literal Markdown", {
   expect_false(grepl("[latency_run()]", text, fixed = TRUE))
   expect_false(grepl("\\n\\s*\\* ", text))
 })
+
+test_that(".reason_frame coerces counts to integer and fills a missing column with NA", {
+  f <- .reason_frame(data.frame(n_error = c(1, 2)))
+  expect_identical(f$n_error, c(1L, 2L))
+  expect_identical(f$n_opted_out, c(NA_integer_, NA_integer_))
+})
+
+test_that("empty_consolidated types the reason counts as integer", {
+  e <- empty_consolidated(1L, "h", as.POSIXct("2026-01-01", tz = "UTC"))
+  expect_true(all(vapply(e[reason_columns()$columns], is.integer, NA)))
+})
