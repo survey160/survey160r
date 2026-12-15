@@ -13,35 +13,38 @@ A list: \code{columns} (the 12 count column names, in output
   values counted).
 }
 \description{
-The definition behind the drop-off reason counts in the consolidated
-campaign-metrics output of \code{\link{latency_run}}: why a sent recipient
-left the funnel. Each count is taken per send hour, among recipients the
-intro was sent to.
+The drop-off reason counts in the \code{consolidated} table of
+\code{\link{latency_run}}: why a sent recipient left the funnel. Each count
+covers the recipients in \code{n_sent} for one send hour (or day) and, like
+\code{n_sent}, repeats on every segment and threshold row of that bucket.
+Keep one segment and threshold before you sum; see
+\code{\link{latency_funnel}}.
 }
 \details{
 \itemize{
   \item \code{n_error}: sends that carry a carrier delivery-error code (the
-    export's \code{error_code}; blank, whitespace, \code{"None"} and
-    \code{"NA"} are no code).
+    export's \code{error_code}). An empty or missing value, \code{"None"}
+    and \code{"NA"} count as no code. Codes are trimmed and matched
+    case-sensitively, so \code{"none"} counts in \code{n_error_other}.
   \item \code{n_error_<code>}: sends with that code, for each code in
     \code{error_codes}.
   \item \code{n_error_other}: sends with any other code. The code columns
     and \code{n_error_other} add up to \code{n_error}.
   \item \code{n_terminated}: recipients whose \code{status} is
-    \code{terminated_status}. This is the recipient status, not the
-    disposition \code{terminated} flag (refused or ineligible).
+    \code{terminated_status}. This is the recipient's \code{status}, not
+    the disposition \code{terminated} flag (refused or ineligible).
   \item \code{n_opted_out}: recipients whose \code{status} is
     \code{opted_out_status}.
 }
 
-\code{status} values match exactly after trimming whitespace (no case
-folding), as the database writes them.
+\code{status} values match exactly after trimming whitespace:
+\code{"Terminated"} does not count.
 
 A count is \code{NA} when the export lacks its source column
 (\code{error_code} for the \code{n_error} columns, \code{status} for the
-other two), and also when the run has no recipient the intro was sent to,
-since then there is nothing to count. The code list is fixed, so a column keeps its meaning across
-releases; a code not in it is counted in \code{n_error_other}.
+other two), and also when the run has no sends. The code list is fixed, so
+a column keeps its meaning across releases; a code not in it is counted in
+\code{n_error_other}.
 }
 \examples{
 reason_columns()$columns

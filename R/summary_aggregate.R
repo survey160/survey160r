@@ -92,7 +92,7 @@ build_summary_frame <- function(data, config, survey_mode = "sms",
   # (.funnel_masks in opener.R), so the two views measure the same funnel. `send`
   # (the coalesced opener scriptDate) is retained to bucket the summary by send
   # date/hour; the masks are summed into the n_sent / n_engaged / n_opted_in /
-  # n_completed counts at the summarise() below (schema-version 6).
+  # n_completed counts at the summarise() below.
   masks <- .funnel_masks(data, openers, config$flow$questions,
                          config$filters$population,
                          population_mask = population_mask)
@@ -168,7 +168,7 @@ build_summary_frame <- function(data, config, survey_mode = "sms",
 
   # Sum each per-recipient mask into its count column: n_<signal> is the count
   # of that signal (n_sent / n_engaged / n_opted_in / n_completed). These are the
-  # public schema-version 7 columns the dashboards read.
+  # public columns the dashboards read.
   agg <- dplyr::summarise(
     dplyr::group_by(long, .data$campaign_id, .data$date, .data$hour_local),
     n_sent = sum(.data$sent),

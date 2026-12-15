@@ -4,13 +4,14 @@
 
 * `latency_run()` / `latency_report()` add 12 count columns to `consolidated`,
   right after `n_refused`, at the same send-hour grain as `n_sent`: `n_error`
-  (sends with a carrier delivery-error code), `n_error_<code>` for eight
-  codes, `n_error_other`, `n_terminated` and `n_opted_out` (from the export's
-  `status`). The code columns and `n_error_other` add up to `n_error`.
+  (sends with a carrier delivery-error code, from the export's `error_code`),
+  `n_error_<code>` for eight codes, `n_error_other`, and `n_terminated` /
+  `n_opted_out` (from the export's `status`). The code columns and
+  `n_error_other` add up to `n_error`.
 * New `reason_columns()`: the column names, the codes with a column of their
-  own and the `status` values counted, so consumers build on one definition.
-* A count is `NA` when the export lacks its source column (`error_code` or
-  `status`), not 0, and also when the run has no sends.
+  own and the `status` values counted, so callers build on one definition.
+* A count is `NA`, not 0, when the export lacks its source column
+  (`error_code` or `status`) or the run has no sends.
 * The consolidated `schema_version` bumps to `7` (`algorithm_version` stays
   `2.2.0`: existing columns are unchanged).
 * `latency_input_columns()` keeps `status` and `error_code`, so a projected
