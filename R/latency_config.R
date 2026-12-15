@@ -258,6 +258,7 @@ validate_columns_present <- function(config, data) {
 #                                by required_timestamp_columns alone)
 #   id.refusal.scriptDate     -- build_refusal_frame() (the refusal-terminal sibling,
 #                                likewise not in config$flow$questions)
+#   status, error_code        -- build_summary_frame() drop-off reasons (.reason_flags)
 # The opener finalText column(s) are NOT listed here: they are the population's
 # referenced columns, and latency_input_columns() already retains all.vars(pop),
 # so the opener-family finalText is projected per campaign (not hardcoded intro).
@@ -268,7 +269,6 @@ validate_columns_present <- function(config, data) {
   "web_complete",
   "id.ineligible.scriptDate",
   "id.refusal.scriptDate",
-  # Drop-off reason sources (build_summary_frame -> .reason_flags).
   "status",
   "error_code"
 )
@@ -289,7 +289,7 @@ validate_columns_present <- function(config, data) {
 #' \code{config$filters$population}), the campaign-id and optional
 #' respondent-id columns, plus the fixed non-flow support columns
 #' (\code{web_complete}, \code{id.ineligible.scriptDate},
-#' \code{id.refusal.scriptDate}). The opener
+#' \code{id.refusal.scriptDate}, \code{status}, \code{error_code}). The opener
 #' \code{finalText} is not fixed here: it is one of the population-filter
 #' columns above, so it is retained per campaign only when the population
 #' references it.

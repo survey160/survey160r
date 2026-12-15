@@ -10,8 +10,9 @@
 * New `reason_columns()`: the column names, the codes with a column of their
   own and the `status` values counted, so consumers build on one definition.
 * A count is `NA` when the export lacks its source column (`error_code` or
-  `status`), not 0. A summary frame passed without the columns (as
-  `aggregate_consolidated()` callers may do) gives `NA` too.
+  `status`), not 0, and also when the run has no sends.
+* The consolidated `schema_version` bumps to `7` (`algorithm_version` stays
+  `2.2.0`: existing columns are unchanged).
 * `latency_input_columns()` keeps `status` and `error_code`, so a projected
   read still has the sources.
 
