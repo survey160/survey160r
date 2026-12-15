@@ -39,7 +39,8 @@ folding), as the database writes them.
 
 A count is \code{NA} when the export lacks its source column
 (\code{error_code} for the \code{n_error} columns, \code{status} for the
-other two). The code list is fixed, so a column keeps its meaning across
+other two), and also when the run has no recipient the intro was sent to,
+since then there is nothing to count. The code list is fixed, so a column keeps its meaning across
 releases; a code not in it is counted in \code{n_error_other}.
 }
 \examples{
