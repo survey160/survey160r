@@ -10,7 +10,8 @@ reason_columns()
 A list: \code{columns} (the 12 count column names, in output
   order), \code{error_codes} (the codes with a column of their own),
   \code{terminated_status} and \code{opted_out_status} (the \code{status}
-  values counted).
+  values counted), and \code{no_code_values} (the trimmed
+  \code{error_code} values that are no code).
 }
 \description{
 The drop-off reason counts in the \code{consolidated} table of
@@ -23,8 +24,9 @@ Keep one segment and threshold before you sum; see
 \details{
 \itemize{
   \item \code{n_error}: sends that carry a carrier delivery-error code (the
-    export's \code{error_code}). An empty or missing value, \code{"None"}
-    and \code{"NA"} count as no code. Codes are trimmed and matched
+    export's \code{error_code}). A missing value and the
+    \code{no_code_values} (empty, \code{"None"}, \code{"NA"}) count as no
+    code. Codes are trimmed and matched
     case-sensitively, so \code{"none"} counts in \code{n_error_other}.
   \item \code{n_error_<code>}: sends with that code, for each code in
     \code{error_codes}.

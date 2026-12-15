@@ -9,6 +9,13 @@ test_that("reason_columns() pins the 12 columns, 8 codes and status values", {
                                  "n_error_other", "n_terminated", "n_opted_out"))
   expect_identical(rc$terminated_status, "terminated")
   expect_identical(rc$opted_out_status, "opted-out")
+  expect_identical(rc$no_code_values, c("", "None", "NA"))
+})
+
+test_that(".disposition_error() treats exactly the no_code_values as no code", {
+  values <- c(reason_columns()$no_code_values, "none", "4720")
+  expect_identical(.disposition_error(data.frame(error_code = values)),
+                   c(NA, NA, NA, "none", "4720"))
 })
 
 test_that(".reason_flags counts codes, other, terminated, opted-out among sends", {

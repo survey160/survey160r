@@ -9,7 +9,8 @@
   `n_opted_out` (from the export's `status`). The code columns and
   `n_error_other` add up to `n_error`.
 * New `reason_columns()`: the column names, the codes with a column of their
-  own and the `status` values counted, so callers build on one definition.
+  own, the `status` values counted and the `error_code` values that are no
+  code, so callers build on one definition.
 * A count is `NA`, not 0, when the export lacks its source column
   (`error_code` or `status`) or the run has no sends.
 * The consolidated `schema_version` bumps to `7` (`algorithm_version` stays
