@@ -53,39 +53,29 @@ reason_columns <- function() {
 # counts and the disposition `error` column agree.
 .reason_flags <- function(data, sent) {
   rc <- reason_columns()
-  n <- nrow(data)
   flag <- function(x) as.integer(x & sent)
-  unknown <- rep(NA_integer_, n)
-
-  ec <- data[["error_code"]]
-  if (is.null(ec)) {
-    err <- rep(list(unknown), length(rc$error_codes) + 2L)
-  } else {
-    # Classify each distinct value once (an export holds a handful), then map
-    # back by index: trimming every row costs ~1 s per million rows.
-    ec <- as.character(ec)
-    values <- unique(ec)
-    code <- .disposition_error(data.frame(error_code = values))[match(ec, values)]
+  out <- list()
+  if (!is.null(data[["error_code"]])) {
+    code <- .by_value(data[["error_code"]],
+                      function(v) .disposition_error(data.frame(error_code = v)))
     has <- !is.na(code)
-    listed <- has & code %in% rc$error_codes
-    err <- c(list(flag(has)),
-             lapply(rc$error_codes, function(cd) flag(has & code == cd)),
-             list(flag(has & !listed)))
+    out$n_error <- flag(has)
+    for (cd in rc$error_codes) out[[paste0("n_error_", cd)]] <- flag(code %in% cd)
+    out$n_error_other <- flag(has & !code %in% rc$error_codes)
   }
-
-  status <- data[["status"]]
-  if (is.null(status)) {
-    term <- unknown
-    opted_out <- unknown
-  } else {
-    status <- as.character(status)
-    values <- unique(status)
-    status <- trimws(values)[match(status, values)]
-    term <- flag(!is.na(status) & status == rc$terminated_status)
-    opted_out <- flag(!is.na(status) & status == rc$opted_out_status)
+  if (!is.null(data[["status"]])) {
+    status <- .by_value(data[["status"]], trimws)
+    out$n_terminated <- flag(status %in% rc$terminated_status)
+    out$n_opted_out <- flag(status %in% rc$opted_out_status)
   }
+  .reason_frame(out, n = nrow(data))
+}
 
-  out <- c(err, list(term, opted_out))
-  names(out) <- rc$columns
-  as.data.frame(out)
+# f(x) computed once per distinct value of x (as character) and mapped back:
+# an export column holds a handful of values, and trimming every row costs
+# ~1 s per million rows.
+.by_value <- function(x, f) {
+  x <- as.character(x)
+  values <- unique(x)
+  f(values)[match(x, values)]
 }

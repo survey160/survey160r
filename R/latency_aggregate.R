@@ -398,7 +398,7 @@ assemble_consolidated <- function(scaffold, cells, totals, cascade,
   # (the export lacked the source column) leaves it NA everywhere.
   reasons <- .reason_frame(joined)
   for (col in names(reasons)) {
-    known <- !is.null(summary_frame[[col]]) && !all(is.na(summary_frame[[col]]))
+    known <- !all(is.na(summary_frame[[col]]))  # FALSE for a missing column
     if (known) reasons[[col]][is.na(reasons[[col]])] <- 0L
   }
 

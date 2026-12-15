@@ -157,8 +157,7 @@ build_summary_frame <- function(data, config, survey_mode = "sms",
   # Drop-off reasons (reason_columns()), gated on `sent`; NA when the export
   # lacks the source column. Only sent rows can carry a 1, so the keep filter
   # below never drops one.
-  reasons <- .reason_flags(data, sent)
-  long <- cbind(long, reasons)
+  long <- cbind(long, .reason_flags(data, sent))
   # Drop rows where every flag is zero -- they only happened to share a
   # row with the data but contribute nothing. Avoids carrying NA-keyed
   # zero rows through group_by.
@@ -169,14 +168,14 @@ build_summary_frame <- function(data, config, survey_mode = "sms",
 
   # Sum each per-recipient mask into its count column: n_<signal> is the count
   # of that signal (n_sent / n_engaged / n_opted_in / n_completed). These are the
-  # public schema-version 6 columns the dashboards read.
+  # public schema-version 7 columns the dashboards read.
   agg <- dplyr::summarise(
     dplyr::group_by(long, .data$campaign_id, .data$date, .data$hour_local),
     n_sent = sum(.data$sent),
     n_engaged = sum(.data$engaged),
     n_opted_in = sum(.data$opted_in),
     n_completed = sum(.data$completed),
-    dplyr::across(dplyr::all_of(reason_columns()$columns), .sum_known),
+    dplyr::across(dplyr::all_of(reason_columns()$columns), sum),
     .groups = "drop"
   )
   out <- data.frame(
@@ -192,16 +191,11 @@ build_summary_frame <- function(data, config, survey_mode = "sms",
   cbind(out, .reason_frame(agg))
 }
 
-# Sum of a reason count that stays NA when every value is NA (the source column
-# was absent: unknown, not zero).
-.sum_known <- function(x) {
-  if (all(is.na(x))) NA_integer_ else as.integer(sum(x, na.rm = TRUE))
-}
-
-# The reason_columns() count columns of `frame` as an integer data.frame; a
-# column `frame` lacks (a funnel-only frame from a caller) is all NA.
-.reason_frame <- function(frame) {
-  n <- nrow(frame)
+# The reason_columns() count columns of `frame` (a data.frame or a list of
+# columns of length `n`) as an integer data.frame; a column `frame` lacks (an
+# absent export source, a funnel-only frame from a caller) is all NA. A reason
+# column is all NA or has no NA, so a plain sum() keeps it NA when unknown.
+.reason_frame <- function(frame, n = nrow(frame)) {
   cols <- reason_columns()$columns
   out <- lapply(cols, function(col) {
     x <- frame[[col]]
@@ -311,18 +305,16 @@ build_refusal_frame <- function(data, config) {
 # left-join.
 collapse_summary_to_day <- function(summary_frame) {
   if (nrow(summary_frame) == 0L) return(empty_summary_frame())
-  # Reasons sum per day with .sum_known's NA rule; a funnel-only hourly frame
-  # (a caller built it without reason columns) rolls up to NA reasons.
-  hourly <- cbind(summary_frame[, c("campaign_id", "date", "n_sent", "n_engaged",
-                                    "n_opted_in", "n_completed")],
-                  .reason_frame(summary_frame))
+  # A funnel-only hourly frame (a caller built it without reason columns) rolls
+  # up to NA reasons.
+  summary_frame[reason_columns()$columns] <- .reason_frame(summary_frame)
   agg <- dplyr::summarise(
-    dplyr::group_by(hourly, .data$campaign_id, .data$date),
+    dplyr::group_by(summary_frame, .data$campaign_id, .data$date),
     n_sent = sum(.data$n_sent),
     n_engaged = sum(.data$n_engaged),
     n_opted_in = sum(.data$n_opted_in),
     n_completed = sum(.data$n_completed),
-    dplyr::across(dplyr::all_of(reason_columns()$columns), .sum_known),
+    dplyr::across(dplyr::all_of(reason_columns()$columns), sum),
     .groups = "drop"
   )
   out <- data.frame(
