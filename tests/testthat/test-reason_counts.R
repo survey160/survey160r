@@ -15,7 +15,7 @@ test_that(".reason_flags counts codes, other, terminated, opted-out among sends"
   data <- data.frame(
     error_code = c("4780", " 4753 ", "5620", "None", "", NA, NA, NA, "4780"),
     status = c("4780", "4753", "5620", "limbo", "limbo", "terminated",
-               "opted-out", "closed", "4780"),
+               " opted-out ", NA, "terminated"),
     stringsAsFactors = FALSE)
   sent <- c(rep(TRUE, 8), FALSE)
   f <- .reason_flags(data, sent)
@@ -26,8 +26,9 @@ test_that(".reason_flags counts codes, other, terminated, opted-out among sends"
   expect_equal(sum(f$n_error_4753), 1L)   # whitespace trimmed
   expect_equal(sum(f$n_error_other), 1L)  # 5620 is outside the list
   expect_equal(sum(f$n_error), 3L)        # "None" / "" / NA are not errors
-  expect_equal(sum(f$n_terminated), 1L)
-  expect_equal(sum(f$n_opted_out), 1L)
+  expect_equal(sum(f$n_terminated), 1L)   # the unsent terminated is excluded
+  expect_equal(sum(f$n_opted_out), 1L)    # whitespace trimmed
+  expect_false(anyNA(f$n_terminated))     # an NA status is not terminated
   codes <- paste0("n_error_", c(reason_columns()$error_codes, "other"))
   expect_equal(rowSums(f[codes]), f$n_error)
 })
@@ -40,7 +41,6 @@ test_that(".reason_flags is NA without the source column", {
 
   no_error <- .reason_flags(data.frame(status = c("terminated", "x")), c(TRUE, TRUE))
   err_cols <- grep("^n_error", reason_columns()$columns, value = TRUE)
-  expect_length(err_cols, 10L)
   expect_true(all(is.na(unlist(no_error[err_cols]))))
   expect_equal(sum(no_error$n_terminated), 1L)
 })

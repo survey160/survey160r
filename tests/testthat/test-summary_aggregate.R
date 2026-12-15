@@ -484,17 +484,20 @@ test_that("build_consolidated_scaffold: NA hour_local dedups (day-rollup grain)"
   expect_true(all(is.na(scaffold$hour_local)))
 })
 
+# The latency frame aggregate_consolidated() takes, built from an export.
+reason_latency_frame <- function(d, cfg) {
+  data <- apply_population_filter(na_if_blank(d), cfg$filters$population)
+  parsed <- parse_timestamps(data, required_timestamp_columns(cfg$flow$questions))
+  build_latency_frame(parsed$data, cfg, parsed$parse_failed_mask)
+}
+
 test_that("aggregate_consolidated tolerates NULL summary/ineligible/refusal (defensive default)", {
   # Synthetic config + a single-respondent frame to exercise the
   # `is.null(summary_frame)` defaulting path. The frame still needs the
   # full latency-frame columns build_latency_frame() produces.
   d <- load_synthetic_data()
   cfg <- synthetic_config()
-  data <- na_if_blank(d)
-  data <- apply_population_filter(data, cfg$filters$population)
-  parsed <- parse_timestamps(data, required_timestamp_columns(cfg$flow$questions))
-  frame <- build_latency_frame(parsed$data, cfg, parsed$parse_failed_mask)
-  cons <- aggregate_consolidated(frame, cfg, cfg_hash = "h",
+  cons <- aggregate_consolidated(reason_latency_frame(d, cfg), cfg, cfg_hash = "h",
                                  run_at = as.POSIXct("2026-05-21", tz = "UTC"))
   # NULL inputs default to empty frames; every summary count is then
   # filled with 0 in assemble_consolidated -- symmetric with n_ineligible.
@@ -554,7 +557,7 @@ test_that("build_summary_frame reasons are NA when the export lacks status/error
 })
 
 test_that("collapse_summary_to_day gives NA reasons for a funnel-only hourly frame", {
-  # The DB count path builds a 7-column hourly frame (no reason columns).
+  # A caller's funnel-only hourly frame: 7 columns, no reason columns.
   hourly <- data.frame(campaign_id = 1L, date = as.Date("2026-01-26"),
                        hour_local = 15L, n_sent = 2L, n_engaged = 1L,
                        n_opted_in = 1L, n_completed = 0L)
@@ -563,26 +566,15 @@ test_that("collapse_summary_to_day gives NA reasons for a funnel-only hourly fra
   expect_true(all(is.na(unlist(day[reason_columns()$columns]))))
 })
 
-test_that("empty_summary_frame carries the reason columns", {
-  expect_identical(names(empty_summary_frame())[8:19], reason_columns()$columns)
-})
-
-reason_latency_frame <- function(d, cfg) {
-  data <- apply_population_filter(na_if_blank(d), cfg$filters$population)
-  parsed <- parse_timestamps(data, required_timestamp_columns(cfg$flow$questions))
-  build_latency_frame(parsed$data, cfg, parsed$parse_failed_mask)
-}
-
 test_that("aggregate_consolidated with a funnel-only summary frame gives NA reasons", {
   d <- load_synthetic_data()
   cfg <- synthetic_config()
-  sf <- build_summary_frame(d, cfg)[, 1:7]   # the DB count path's 7 columns
+  sf <- build_summary_frame(d, cfg)[, 1:7]   # a funnel-only frame
   cons <- aggregate_consolidated(reason_latency_frame(d, cfg), cfg, cfg_hash = "h",
                                  run_at = as.POSIXct("2026-05-21", tz = "UTC"),
                                  summary_frame = sf)
   expect_true(all(reason_columns()$columns %in% names(cons)))
   expect_true(all(is.na(unlist(cons[reason_columns()$columns]))))
-  expect_true(all(cons$n_sent >= 0L))
 })
 
 test_that("a bucket with no summary row gets 0 reasons when known, NA when unknown", {

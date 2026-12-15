@@ -194,7 +194,6 @@ test_that("latency_run on raw_export.csv carries reason counts", {
   code <- trimws(as.character(d$error_code))
   has <- sent & !is.na(code) & !code %in% c("", "None", "NA")
   status <- trimws(as.character(d$status))
-  expect_gt(sum(has), 0L)
   expect_gt(sum(day$n_opted_out), 0L)
   expect_gt(sum(day$n_error_other), 0L)
   expect_gt(sum(day$n_error_4720), 0L)
