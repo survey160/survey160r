@@ -28,10 +28,14 @@ intro was sent to.
   \item \code{n_error_other}: sends with any other code. The code columns
     and \code{n_error_other} add up to \code{n_error}.
   \item \code{n_terminated}: recipients whose \code{status} is
-    \code{terminated_status}.
+    \code{terminated_status}. This is the recipient status, not the
+    disposition \code{terminated} flag (refused or ineligible).
   \item \code{n_opted_out}: recipients whose \code{status} is
     \code{opted_out_status}.
 }
+
+\code{status} values match exactly after trimming whitespace (no case
+folding), as the database writes them.
 
 A count is \code{NA} when the export lacks its source column
 (\code{error_code} for the \code{n_error} columns, \code{status} for the
