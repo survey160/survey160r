@@ -172,3 +172,45 @@ test_that("raw exports the pipeline rejects fail with the documented errors", {
   one <- one[, !grepl("^id\\.(close|refusal|ineligible)\\.", names(one)), drop = FALSE]
   expect_error(latency(one), "at least two questions")
 })
+
+test_that("latency_run on raw_export.csv carries reason counts", {
+  d <- s160_read_csv(raw_fixture())
+  # The generator emits 4720 errors and `terminated`; add an opted-out status
+  # and an off-list code on sent rows so every reason has a non-zero count.
+  sent_rows <- which(stamped(d$id.intro.scriptDate) &
+                       !d$status %in% "terminated" & is.na(.disposition_error(d)))
+  d$status <- as.character(d$status)
+  d$status[sent_rows[1:2]] <- "opted-out"
+  d$error_code <- as.character(d$error_code)
+  d$error_code[sent_rows[3]] <- "5620"
+  out <- latency(d)$consolidated
+  cols <- reason_columns()$columns
+  expect_identical(names(out)[match("n_refused", names(out)) + seq_along(cols)], cols)
+  # One value per day bucket: day rows of one (segment, threshold) cell.
+  day <- out[is.na(out$hour_local) & out$segment_index == min(out$segment_index) &
+               out$threshold_min == min(out$threshold_min), ]
+  # Expected, counted independently over the sent rows.
+  sent <- stamped(d$id.intro.scriptDate)
+  code <- trimws(as.character(d$error_code))
+  has <- sent & !is.na(code) & !code %in% c("", "None", "NA")
+  status <- trimws(as.character(d$status))
+  expect_gt(sum(day$n_opted_out), 0L)
+  expect_gt(sum(day$n_error_other), 0L)
+  expect_gt(sum(day$n_error_4720), 0L)
+  expect_equal(sum(day$n_error_4720), sum(has & code == "4720"))
+  expect_equal(sum(day$n_error), sum(has))
+  expect_equal(sum(day$n_error_other), sum(has & !code %in% reason_columns()$error_codes))
+  expect_equal(sum(day$n_terminated), sum(sent & status %in% "terminated"))
+  expect_equal(sum(day$n_opted_out), sum(sent & status %in% "opted-out"))
+  codes <- paste0("n_error_", c(reason_columns()$error_codes, "other"))
+  expect_equal(rowSums(out[codes]), out$n_error)
+})
+
+test_that("compact and default paths give identical reason columns", {
+  d <- s160_read_csv(raw_fixture())
+  full <- latency(d)$consolidated
+  compact <- latency_run(1980L, d, field_timezone = "America/New_York",
+                         run_at = run_at, compact = TRUE)$consolidated
+  cols <- c("date", "hour_local", "segment_index", "threshold_min", reason_columns()$columns)
+  expect_identical(full[cols], compact[cols])
+})

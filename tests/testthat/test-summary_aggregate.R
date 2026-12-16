@@ -51,7 +51,8 @@ test_that("build_summary_frame: zero rows returns empty schema", {
   frame <- build_summary_frame(d, cfg)
   expect_equal(nrow(frame), 0L)
   expect_named(frame, c("campaign_id", "date", "hour_local",
-                        "n_sent", "n_engaged", "n_opted_in", "n_completed"))
+                        "n_sent", "n_engaged", "n_opted_in", "n_completed",
+                        reason_columns()$columns))
 })
 
 test_that("build_summary_frame: data without close.scriptDate column treats n_completed as zero", {
@@ -483,17 +484,20 @@ test_that("build_consolidated_scaffold: NA hour_local dedups (day-rollup grain)"
   expect_true(all(is.na(scaffold$hour_local)))
 })
 
+# The latency frame aggregate_consolidated() takes, built from an export.
+reason_latency_frame <- function(d, cfg) {
+  data <- apply_population_filter(na_if_blank(d), cfg$filters$population)
+  parsed <- parse_timestamps(data, required_timestamp_columns(cfg$flow$questions))
+  build_latency_frame(parsed$data, cfg, parsed$parse_failed_mask)
+}
+
 test_that("aggregate_consolidated tolerates NULL summary/ineligible/refusal (defensive default)", {
   # Synthetic config + a single-respondent frame to exercise the
   # `is.null(summary_frame)` defaulting path. The frame still needs the
   # full latency-frame columns build_latency_frame() produces.
   d <- load_synthetic_data()
   cfg <- synthetic_config()
-  data <- na_if_blank(d)
-  data <- apply_population_filter(data, cfg$filters$population)
-  parsed <- parse_timestamps(data, required_timestamp_columns(cfg$flow$questions))
-  frame <- build_latency_frame(parsed$data, cfg, parsed$parse_failed_mask)
-  cons <- aggregate_consolidated(frame, cfg, cfg_hash = "h",
+  cons <- aggregate_consolidated(reason_latency_frame(d, cfg), cfg, cfg_hash = "h",
                                  run_at = as.POSIXct("2026-05-21", tz = "UTC"))
   # NULL inputs default to empty frames; every summary count is then
   # filled with 0 in assemble_consolidated -- symmetric with n_ineligible.
@@ -505,4 +509,101 @@ test_that("aggregate_consolidated tolerates NULL summary/ineligible/refusal (def
   expect_true(all(cons$n_completed == 0L))
   expect_true(all(cons$n_ineligible == 0L))
   expect_true(all(cons$n_refused == 0L))
+})
+
+# Synthetic fixture + export drop-off sources. Send hours: r3 @15, r1 @16,
+# r2 + r4 @17 (see the first test). r4 is the never-replied recipient.
+reason_fixture <- function(error_code = c("", "4780", " 4753 ", "5620"),
+                           status = c("closed", "4780", "terminated", "opted-out")) {
+  load_synthetic_data(mutate = function(d) {
+    if (!is.null(error_code)) d$error_code <- error_code
+    if (!is.null(status)) d$status <- status
+    d
+  })
+}
+
+test_that("build_summary_frame counts reasons per send hour", {
+  frame <- build_summary_frame(reason_fixture(), synthetic_config())
+  expect_identical(names(frame)[8:19], reason_columns()$columns)
+  by_hour <- function(col) setNames(frame[[col]], frame$hour_local)[c("15", "16", "17")]
+  # rows in order r1 (h16), r2 (h17), r3 (h15), r4 (h17)
+  expect_equal(unname(by_hour("n_error")), c(1L, 0L, 2L))        # r3 4753, r2 4780 + r4 5620
+  expect_equal(unname(by_hour("n_error_4780")), c(0L, 0L, 1L))
+  expect_equal(unname(by_hour("n_error_4753")), c(1L, 0L, 0L))
+  expect_equal(unname(by_hour("n_error_other")), c(0L, 0L, 1L))
+  expect_equal(unname(by_hour("n_terminated")), c(1L, 0L, 0L))
+  expect_equal(unname(by_hour("n_opted_out")), c(0L, 0L, 1L))
+  expect_true(all(vapply(frame[reason_columns()$columns], is.integer, logical(1))))
+})
+
+test_that("collapse_summary_to_day sums reasons, keeps NA when unknown", {
+  day <- collapse_summary_to_day(build_summary_frame(reason_fixture(), synthetic_config()))
+  expect_equal(day$n_error, 3L)
+  expect_equal(day$n_error_other, 1L)
+  expect_equal(day$n_terminated, 1L)
+  expect_equal(day$n_opted_out, 1L)
+
+  no_status <- collapse_summary_to_day(
+    build_summary_frame(reason_fixture(status = NULL), synthetic_config()))
+  expect_true(is.na(no_status$n_terminated))
+  expect_true(is.na(no_status$n_opted_out))
+  expect_equal(no_status$n_error, 3L)
+})
+
+test_that("build_summary_frame reasons are NA when the export lacks status/error_code", {
+  frame <- build_summary_frame(load_synthetic_data(), synthetic_config())
+  expect_true(all(is.na(unlist(frame[reason_columns()$columns]))))
+  expect_equal(sum(frame$n_sent), 4L)
+})
+
+test_that("collapse_summary_to_day gives NA reasons for a funnel-only hourly frame", {
+  # A caller's funnel-only hourly frame: 7 columns, no reason columns.
+  hourly <- data.frame(campaign_id = 1L, date = as.Date("2026-01-26"),
+                       hour_local = 15L, n_sent = 2L, n_engaged = 1L,
+                       n_opted_in = 1L, n_completed = 0L)
+  day <- collapse_summary_to_day(hourly)
+  expect_identical(names(day)[8:19], reason_columns()$columns)
+  expect_true(all(is.na(unlist(day[reason_columns()$columns]))))
+})
+
+test_that("aggregate_consolidated with a funnel-only summary frame gives NA reasons", {
+  d <- load_synthetic_data()
+  cfg <- synthetic_config()
+  sf <- build_summary_frame(d, cfg)[, 1:7]   # a funnel-only frame
+  cons <- aggregate_consolidated(reason_latency_frame(d, cfg), cfg, cfg_hash = "h",
+                                 run_at = as.POSIXct("2026-05-21", tz = "UTC"),
+                                 summary_frame = sf)
+  expect_true(all(reason_columns()$columns %in% names(cons)))
+  expect_true(all(is.na(unlist(cons[reason_columns()$columns]))))
+})
+
+test_that("a bucket with no summary row gets 0 reasons when known, NA when unknown", {
+  d <- reason_fixture()
+  cfg <- synthetic_config()
+  known <- build_summary_frame(d, cfg)
+  # Drop hour 16's summary row: its latency rows stay on the scaffold.
+  run <- function(sf) {
+    aggregate_consolidated(reason_latency_frame(d, cfg), cfg, cfg_hash = "h",
+                           run_at = as.POSIXct("2026-05-21", tz = "UTC"),
+                           summary_frame = sf[sf$hour_local != 16L, ])
+  }
+  cons <- run(known)
+  expect_true(all(reason_columns()$columns %in% names(cons)))
+  h16 <- cons[cons$hour_local %in% 16L, ]
+  expect_gt(nrow(h16), 0L)
+  expect_true(all(h16$n_error == 0L))
+  expect_true(all(h16$n_terminated == 0L))
+
+  unknown <- known
+  unknown[reason_columns()$columns] <- NA_integer_
+  h16u <- run(unknown)
+  h16u <- h16u[h16u$hour_local %in% 16L, ]
+  expect_true(all(is.na(h16u$n_error)))
+  expect_true(all(is.na(h16u$n_terminated)))
+})
+
+test_that("empty_consolidated carries the reason columns after n_refused", {
+  e <- empty_consolidated(NA_integer_, "h", as.POSIXct("2026-05-21", tz = "UTC"))
+  cols <- reason_columns()$columns
+  expect_identical(names(e)[match("n_refused", names(e)) + seq_along(cols)], cols)
 })

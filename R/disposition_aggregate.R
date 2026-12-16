@@ -104,9 +104,13 @@
   ec <- trimws(as.character(ec))
   # is.na() leads so the logical index never itself contains NA (a NA index
   # would be a silent no-op here, correct but fragile); a reader NA stays NA.
-  ec[is.na(ec) | ec == "" | ec == "None" | ec == "NA"] <- NA_character_
+  ec[is.na(ec) | ec %in% .no_error_code_values] <- NA_character_
   ec
 }
+
+# error_code values (after trimming) that mean "no code"; reason_columns()
+# publishes them so database counts can exclude the same values.
+.no_error_code_values <- c("", "None", "NA")
 
 # carrier: the recipient's mobile carrier for this record, as a raw string. It is
 # an OPTIONAL per-respondent column: the campaign export carries it in the `misc`

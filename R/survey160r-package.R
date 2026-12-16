@@ -57,6 +57,8 @@
 #'   \item \code{\link{latency_input_columns}} -- the columns to read, to
 #'     project a large export.
 #'   \item \code{\link{latency_funnel}} -- reduce a report to funnel counts.
+#'   \item \code{\link{reason_columns}} -- the drop-off reason counts (delivery
+#'     errors by code, terminated, opted out) the report carries.
 #'   \item \code{\link{question_funnel}} / \code{\link{question_timestamps}} /
 #'     \code{\link{parse_campaign_timestamps}} -- per-question views straight
 #'     from the export.

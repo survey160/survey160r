@@ -57,6 +57,10 @@ The list returned by \code{latency_report()}:
   \code{meta} (with \code{source_csv_hash} and
   \code{source_csv_path} from \code{data}'s attributes, or \code{NA}
   when absent).
+
+  \code{consolidated} carries the drop-off reason counts (delivery errors by
+  code, terminated, opted out) after \code{n_refused}; see
+  \code{\link{reason_columns}}.
 }
 \description{
 User-facing one-campaign runner. Given an in-memory campaign CSV

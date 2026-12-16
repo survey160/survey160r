@@ -150,3 +150,8 @@ test_that("projection retains a trailing opener's batchDate (all-opener flow)", 
   expect_equal(sum(full$n_engaged), 2L)
   expect_equal(sum(proj$n_engaged), sum(full$n_engaged))   # parity (was 1 vs 2)
 })
+
+test_that("latency_input_columns keeps status and error_code", {
+  # build_summary_frame() counts drop-off reasons from these two export columns.
+  expect_contains(latency_input_columns(synthetic_config()), c("status", "error_code"))
+})

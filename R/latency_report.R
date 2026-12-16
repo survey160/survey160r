@@ -18,8 +18,9 @@
 # n_texted -> n_sent and n_consented -> n_opted_in (n_engaged / n_completed /
 # n_ineligible unchanged), so the counts share the disposition flags' stems.
 # Values identical, a rename only, so algorithm_version stays 2.2.0.
+# Schema 7: the 12 drop-off reason counts (reason_columns()) after n_refused.
 .algorithm_version <- "2.2.0"
-.schema_version <- "6"
+.schema_version <- "7"
 
 # Fleet-locked thresholds (minutes). Per spec §8.1 O2, every campaign uses the
 # same set so cross-campaign analytics is uniform and the respondent-cascade
