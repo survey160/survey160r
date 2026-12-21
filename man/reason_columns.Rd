@@ -8,11 +8,11 @@ reason_columns()
 }
 \value{
 A list: \code{columns} (the 18 count column names, in output
-  order), \code{stages} (the funnel steps the stage columns are counted
-  at), \code{error_codes} (the codes with a column of their own),
+  order), \code{error_codes} (the codes with a column of their own),
   \code{terminated_status} and \code{opted_out_status} (the \code{status}
-  values counted), and \code{no_code_values} (the trimmed
-  \code{error_code} values that are no code).
+  values counted), \code{no_code_values} (the trimmed
+  \code{error_code} values that are no code), and \code{stages} (the
+  funnel steps the stage columns are counted at).
 }
 \description{
 The drop-off reason counts in the \code{consolidated} table of

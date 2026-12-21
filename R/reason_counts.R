@@ -51,11 +51,11 @@
 #' \code{n_error_other}.
 #'
 #' @return A list: \code{columns} (the 18 count column names, in output
-#'   order), \code{stages} (the funnel steps the stage columns are counted
-#'   at), \code{error_codes} (the codes with a column of their own),
+#'   order), \code{error_codes} (the codes with a column of their own),
 #'   \code{terminated_status} and \code{opted_out_status} (the \code{status}
-#'   values counted), and \code{no_code_values} (the trimmed
-#'   \code{error_code} values that are no code).
+#'   values counted), \code{no_code_values} (the trimmed
+#'   \code{error_code} values that are no code), and \code{stages} (the
+#'   funnel steps the stage columns are counted at).
 #' @export
 #' @examples
 #' reason_columns()$columns
@@ -67,11 +67,11 @@ reason_columns <- function() {
                 "n_terminated", "n_opted_out",
                 paste0(rep(c("n_error_", "n_terminated_", "n_opted_out_"), 2),
                        rep(stages, each = 3))),
-    stages = stages,
     error_codes = codes,
     terminated_status = "terminated",
     opted_out_status = "opted-out",
-    no_code_values = .no_error_code_values
+    no_code_values = .no_error_code_values,
+    stages = stages
   )
 }
 

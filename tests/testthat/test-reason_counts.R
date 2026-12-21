@@ -11,6 +11,9 @@ test_that("reason_columns() pins the 18 columns, 8 codes, stages and status valu
                                  "n_opted_out_engaged", "n_error_opted_in",
                                  "n_terminated_opted_in", "n_opted_out_opted_in"))
   expect_identical(rc$stages, c("engaged", "opted_in"))
+  # stages is appended last, so the 0.95.0 elements keep their positions
+  expect_identical(names(rc), c("columns", "error_codes", "terminated_status",
+                                "opted_out_status", "no_code_values", "stages"))
   expect_identical(rc$terminated_status, "terminated")
   expect_identical(rc$opted_out_status, "opted-out")
   expect_identical(rc$no_code_values, c("", "None", "NA"))
