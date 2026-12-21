@@ -6,9 +6,10 @@
   after `n_opted_out`: `n_error_engaged`, `n_terminated_engaged` and
   `n_opted_out_engaged` (the recipients in each reason count who also
   replied), and `n_error_opted_in`, `n_terminated_opted_in` and
-  `n_opted_out_opted_in` (who also opted in). Together with the totals they
-  place each drop-off at the step where it happened, e.g. terminated without
-  a reply, after a reply, or after opting in.
+  `n_opted_out_opted_in` (who also opted in). Each counts recipients who
+  have the reason and also met that stage's condition, not when the drop-off
+  happened; opted in is not nested in replied (a web completion needs no
+  reply), so the two stage counts are not disjoint steps.
 * `reason_columns()` lists the 18 columns and gains `stages`.
 * A stage column is `NA` whenever its reason column is.
 * The consolidated `schema_version` bumps to `8` (`algorithm_version` stays

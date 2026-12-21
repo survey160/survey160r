@@ -31,15 +31,15 @@
 #'     opted in (counted in \code{n_opted_in}).
 #' }
 #'
-#' The stage columns place each drop-off at the funnel step where it happened.
-#' For example, \code{n_terminated - n_terminated_engaged} recipients ended
-#' without replying, \code{n_terminated_engaged - n_terminated_opted_in} after
-#' a reply but before opting in, and \code{n_terminated_opted_in} after opting
-#' in. Each stage column counts the reason and that step on its own, as
-#' \code{n_engaged} and \code{n_opted_in} do: a recipient can be opted in
-#' without a reply (a web completion, or a \code{population} opt-in), so an
-#' \code{_opted_in} count can exceed its \code{_engaged} count. A stage
-#' column is \code{NA} whenever its reason column is.
+#' Each stage column counts the recipients who have the reason and also meet
+#' that stage's condition, as \code{n_engaged} and \code{n_opted_in} count
+#' them. It records whether the recipient replied or opted in, not when the
+#' drop-off happened. For example, \code{n_terminated - n_terminated_engaged}
+#' terminated recipients never replied. The two stages are not nested: a
+#' recipient can be opted in without a reply (a web completion, or a
+#' \code{population} opt-in), so an \code{_opted_in} count can exceed its
+#' \code{_engaged} count, and their difference is not a count of recipients.
+#' A stage column is \code{NA} whenever its reason column is.
 #'
 #' \code{status} values match exactly after trimming whitespace:
 #' \code{"Terminated"} does not count.
