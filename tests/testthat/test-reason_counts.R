@@ -1,12 +1,16 @@
 # Coverage for R/reason_counts.R: the drop-off reason definition and the
 # per-row flags build_summary_frame() sums per send hour.
 
-test_that("reason_columns() pins the 12 columns, 8 codes and status values", {
+test_that("reason_columns() pins the 18 columns, 8 codes, stages and status values", {
   rc <- reason_columns()
   codes <- c("4720", "4753", "4750", "9902", "4702", "4700", "4701", "4780")
   expect_identical(rc$error_codes, codes)
   expect_identical(rc$columns, c("n_error", paste0("n_error_", codes),
-                                 "n_error_other", "n_terminated", "n_opted_out"))
+                                 "n_error_other", "n_terminated", "n_opted_out",
+                                 "n_error_engaged", "n_terminated_engaged",
+                                 "n_opted_out_engaged", "n_error_opted_in",
+                                 "n_terminated_opted_in", "n_opted_out_opted_in"))
+  expect_identical(rc$stages, c("engaged", "opted_in"))
   expect_identical(rc$terminated_status, "terminated")
   expect_identical(rc$opted_out_status, "opted-out")
   expect_identical(rc$no_code_values, c("", "None", "NA"))
@@ -25,7 +29,7 @@ test_that(".reason_flags counts codes, other, terminated, opted-out among sends"
                " opted-out ", NA, "terminated"),
     stringsAsFactors = FALSE)
   sent <- c(rep(TRUE, 8), FALSE)
-  f <- .reason_flags(data, sent)
+  f <- .reason_flags(data, sent, engaged = rep(FALSE, 9), opted_in = rep(FALSE, 9))
   expect_identical(names(f), reason_columns()$columns)
   expect_true(all(vapply(f, is.integer, logical(1))))
   expect_equal(nrow(f), 9L)
@@ -41,19 +45,55 @@ test_that(".reason_flags counts codes, other, terminated, opted-out among sends"
 })
 
 test_that(".reason_flags is NA without the source column", {
-  no_status <- .reason_flags(data.frame(error_code = c("4780", "")), c(TRUE, TRUE))
+  no_status <- .reason_flags(data.frame(error_code = c("4780", "")), c(TRUE, TRUE),
+                             engaged = c(TRUE, TRUE), opted_in = c(TRUE, TRUE))
   expect_true(all(is.na(no_status$n_terminated)))
   expect_true(all(is.na(no_status$n_opted_out)))
+  expect_true(all(is.na(no_status$n_terminated_engaged)))
+  expect_true(all(is.na(no_status$n_opted_out_opted_in)))
+  expect_equal(sum(no_status$n_error_opted_in), 1L)
   expect_equal(sum(no_status$n_error), 1L)
 
-  no_error <- .reason_flags(data.frame(status = c("terminated", "x")), c(TRUE, TRUE))
+  no_error <- .reason_flags(data.frame(status = c("terminated", "x")), c(TRUE, TRUE),
+                            engaged = c(TRUE, FALSE), opted_in = c(FALSE, FALSE))
   err_cols <- grep("^n_error", reason_columns()$columns, value = TRUE)
   expect_true(all(is.na(unlist(no_error[err_cols]))))
   expect_equal(sum(no_error$n_terminated), 1L)
+  expect_equal(sum(no_error$n_terminated_engaged), 1L)
+  expect_equal(sum(no_error$n_terminated_opted_in), 0L)
+})
+
+test_that(".reason_flags places each reason at the stage it was reached", {
+  # rows: no reply, replied, opted in, opted in but never sent
+  data <- data.frame(error_code = c("4720", "4720", "4720", "4720"),
+                     status = c("terminated", "opted-out", "terminated", "terminated"),
+                     stringsAsFactors = FALSE)
+  sent <- c(TRUE, TRUE, TRUE, FALSE)
+  engaged <- c(FALSE, TRUE, TRUE, TRUE)
+  opted_in <- c(FALSE, FALSE, TRUE, TRUE)
+  f <- .reason_flags(data, sent, engaged, opted_in)
+  expect_identical(f$n_error_engaged, c(0L, 1L, 1L, 0L))
+  expect_identical(f$n_error_opted_in, c(0L, 0L, 1L, 0L))
+  expect_identical(f$n_terminated_engaged, c(0L, 0L, 1L, 0L))
+  expect_identical(f$n_terminated_opted_in, c(0L, 0L, 1L, 0L))
+  expect_identical(f$n_opted_out_engaged, c(0L, 1L, 0L, 0L))
+  expect_identical(f$n_opted_out_opted_in, c(0L, 0L, 0L, 0L))
+  # each stage column is a subset of its reason
+  for (r in c("n_error", "n_terminated", "n_opted_out")) {
+    expect_true(all(f[[paste0(r, "_engaged")]] <= f[[r]]))
+    expect_true(all(f[[paste0(r, "_opted_in")]] <= f[[r]]))
+  }
+})
+
+test_that(".reason_flags counts an opted-in recipient with no reply at the opt-in stage only", {
+  # a web completer or population opt-in can be opted in without a reply
+  f <- .reason_flags(data.frame(status = "terminated"), TRUE, engaged = FALSE, opted_in = TRUE)
+  expect_identical(f$n_terminated_engaged, 0L)
+  expect_identical(f$n_terminated_opted_in, 1L)
 })
 
 test_that(".reason_flags returns a typed zero-row frame for no rows", {
-  f <- .reason_flags(data.frame(status = character(0)), logical(0))
+  f <- .reason_flags(data.frame(status = character(0)), logical(0), logical(0), logical(0))
   expect_equal(nrow(f), 0L)
   expect_identical(names(f), reason_columns()$columns)
 })

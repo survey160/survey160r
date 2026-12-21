@@ -1,5 +1,19 @@
 # survey160r (development version)
 
+## Drop-off reason counts by funnel stage (0.96.0)
+
+* `latency_run()` / `latency_report()` add 6 count columns to `consolidated`,
+  after `n_opted_out`: `n_error_engaged`, `n_terminated_engaged` and
+  `n_opted_out_engaged` (the recipients in each reason count who also
+  replied), and `n_error_opted_in`, `n_terminated_opted_in` and
+  `n_opted_out_opted_in` (who also opted in). Together with the totals they
+  place each drop-off at the step where it happened, e.g. terminated without
+  a reply, after a reply, or after opting in.
+* `reason_columns()` lists the 18 columns and gains `stages`.
+* A stage column is `NA` whenever its reason column is.
+* The consolidated `schema_version` bumps to `8` (`algorithm_version` stays
+  `2.2.0`).
+
 ## New: drop-off reason counts in the latency report (0.95.0)
 
 * `latency_run()` / `latency_report()` add 12 count columns to `consolidated`,

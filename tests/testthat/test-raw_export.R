@@ -204,6 +204,15 @@ test_that("latency_run on raw_export.csv carries reason counts", {
   expect_equal(sum(day$n_opted_out), sum(sent & status %in% "opted-out"))
   codes <- paste0("n_error_", c(reason_columns()$error_codes, "other"))
   expect_equal(rowSums(out[codes]), out$n_error)
+  # Stage columns are subsets of their reason and of their step. Opted in is
+  # not nested in replied (a web complete or a population opt-in needs no reply).
+  for (r in c("n_error", "n_terminated", "n_opted_out")) {
+    expect_true(all(out[[paste0(r, "_engaged")]] <= out[[r]]))
+    expect_true(all(out[[paste0(r, "_opted_in")]] <= out[[r]]))
+    expect_true(all(out[[paste0(r, "_engaged")]] <= out$n_engaged))
+    expect_true(all(out[[paste0(r, "_opted_in")]] <= out$n_opted_in))
+  }
+  expect_gt(sum(day$n_terminated_engaged), 0L)
 })
 
 test_that("compact and default paths give identical reason columns", {
