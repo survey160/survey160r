@@ -157,7 +157,7 @@ build_summary_frame <- function(data, config, survey_mode = "sms",
   # Drop-off reasons (reason_columns()), gated on `sent`; NA when the export
   # lacks the source column. Only sent rows can carry a 1, so the keep filter
   # below never drops one.
-  long <- cbind(long, .reason_flags(data, sent))
+  long <- cbind(long, .reason_flags(data, sent, engaged, opted_in))
   # Drop rows where every flag is zero -- they only happened to share a
   # row with the data but contribute nothing. Avoids carrying NA-keyed
   # zero rows through group_by.

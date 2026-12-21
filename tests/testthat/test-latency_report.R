@@ -94,7 +94,7 @@ test_that("latency_report consolidated has hour and day rollup rows", {
   expect_equal(unique(cons$campaign_id), 1L)
   expect_equal(unique(cons$project_id), 1L)
   expect_equal(unique(cons$algorithm_version), "2.2.0")
-  expect_equal(result$meta$schema_version, "7")
+  expect_equal(result$meta$schema_version, "8")
 
   # n per hour cell is 1 (the single respondent in that hour). All three
   # respondents now count -- there's no texting-window exclusion.

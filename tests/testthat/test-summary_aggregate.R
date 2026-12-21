@@ -524,7 +524,7 @@ reason_fixture <- function(error_code = c("", "4780", " 4753 ", "5620"),
 
 test_that("build_summary_frame counts reasons per send hour", {
   frame <- build_summary_frame(reason_fixture(), synthetic_config())
-  expect_identical(names(frame)[8:19], reason_columns()$columns)
+  expect_identical(names(frame)[8:25], reason_columns()$columns)
   by_hour <- function(col) setNames(frame[[col]], frame$hour_local)[c("15", "16", "17")]
   # rows in order r1 (h16), r2 (h17), r3 (h15), r4 (h17)
   expect_equal(unname(by_hour("n_error")), c(1L, 0L, 2L))        # r3 4753, r2 4780 + r4 5620
@@ -533,6 +533,13 @@ test_that("build_summary_frame counts reasons per send hour", {
   expect_equal(unname(by_hour("n_error_other")), c(0L, 0L, 1L))
   expect_equal(unname(by_hour("n_terminated")), c(1L, 0L, 0L))
   expect_equal(unname(by_hour("n_opted_out")), c(0L, 0L, 1L))
+  # Stages: r3 (h15) and r2 (h17) replied and opted in; r4 (h17) never replied.
+  expect_equal(unname(by_hour("n_error_engaged")), c(1L, 0L, 1L))      # r4 drops out
+  expect_equal(unname(by_hour("n_error_opted_in")), c(1L, 0L, 1L))
+  expect_equal(unname(by_hour("n_terminated_engaged")), c(1L, 0L, 0L))
+  expect_equal(unname(by_hour("n_terminated_opted_in")), c(1L, 0L, 0L))
+  expect_equal(unname(by_hour("n_opted_out_engaged")), c(0L, 0L, 0L))  # r4 opted out unreplied
+  expect_equal(unname(by_hour("n_opted_out_opted_in")), c(0L, 0L, 0L))
   expect_true(all(vapply(frame[reason_columns()$columns], is.integer, logical(1))))
 })
 
@@ -542,12 +549,17 @@ test_that("collapse_summary_to_day sums reasons, keeps NA when unknown", {
   expect_equal(day$n_error_other, 1L)
   expect_equal(day$n_terminated, 1L)
   expect_equal(day$n_opted_out, 1L)
+  expect_equal(day$n_error_engaged, 2L)
+  expect_equal(day$n_terminated_opted_in, 1L)
 
   no_status <- collapse_summary_to_day(
     build_summary_frame(reason_fixture(status = NULL), synthetic_config()))
   expect_true(is.na(no_status$n_terminated))
   expect_true(is.na(no_status$n_opted_out))
+  expect_true(is.na(no_status$n_terminated_engaged))
+  expect_true(is.na(no_status$n_opted_out_opted_in))
   expect_equal(no_status$n_error, 3L)
+  expect_equal(no_status$n_error_opted_in, 2L)
 })
 
 test_that("build_summary_frame reasons are NA when the export lacks status/error_code", {
@@ -562,7 +574,7 @@ test_that("collapse_summary_to_day gives NA reasons for a funnel-only hourly fra
                        hour_local = 15L, n_sent = 2L, n_engaged = 1L,
                        n_opted_in = 1L, n_completed = 0L)
   day <- collapse_summary_to_day(hourly)
-  expect_identical(names(day)[8:19], reason_columns()$columns)
+  expect_identical(names(day)[8:25], reason_columns()$columns)
   expect_true(all(is.na(unlist(day[reason_columns()$columns]))))
 })
 
